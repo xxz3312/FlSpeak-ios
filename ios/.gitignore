@@ -1,3 +1,5 @@
 /build/
 /FlSpeak.xcodeproj/
 /App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+.build/
+.swiftpm/

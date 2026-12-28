@@ -1,0 +1,85 @@
+name: iOS Linux (experimental)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, ios/swiftui]
+    paths:
+      - 'ios/**'
+      - 'core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/ios-linux.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ios-linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Swift sources and package
+        run: |
+          bash -n ios/build-linux.sh
+          bash ios/build-linux.sh --preflight
+  build:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Require authorized Xcode SDK
+        env:
+          XCODE_XIP_URL: ${{ secrets.IOS_XCODE_XIP_URL }}
+        run: |
+          if [[ -z "$XCODE_XIP_URL" ]]; then
+            echo "::error::Missing IOS_XCODE_XIP_URL. See ios/LINUX.md; real iOS build requires Apple's licensed Xcode.xip."
+            echo 'No iOS SDK provided; no IPA compiled.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.4'
+      - name: Install Linux dependencies and xtool
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm imagemagick zip unzip libfuse2t64
+          mkdir -p "$HOME/.local/bin"
+          curl --fail --silent --show-error --location https://github.com/xtool-org/xtool/releases/download/1.27.0/xtool-x86_64.AppImage -o "$HOME/.local/bin/xtool"
+          chmod +x "$HOME/.local/bin/xtool"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xtool" --help
+      - name: Install authorized iOS SDK
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          XCODE_XIP_URL: ${{ secrets.IOS_XCODE_XIP_URL }}
+          XCODE_XIP_SHA256: ${{ secrets.IOS_XCODE_XIP_SHA256 }}
+        run: |
+          set -euo pipefail
+          xip="$RUNNER_TEMP/Xcode.xip"
+          trap 'rm -f "$xip"' EXIT
+          # URL may contain a private, expiring access token; never print it.
+          curl --fail --silent --location --retry 2 --proto '=https' --proto-redir '=https' "$XCODE_XIP_URL" -o "$xip" || { echo "::error::Private Xcode download failed"; exit 1; }
+          if [[ -n "$XCODE_XIP_SHA256" ]]; then
+            printf '%s  %s\n' "$XCODE_XIP_SHA256" "$xip" | sha256sum -c -
+          fi
+          xtool sdk install --slim "$xip"
+          swift sdk list
+          df -h .
+      - name: Cross-compile Rust and SwiftUI / package IPA
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+        run: bash ios/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlSpeak-iOS-Linux-unsigned
+          path: ios/build/FlSpeak-iOS-Linux-unsigned.ipa
+          if-no-files-found: error

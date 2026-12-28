@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+ios="$root/ios"
+build="$ios/build"
+target=aarch64-apple-ios
+export IPHONEOS_DEPLOYMENT_TARGET=26.0
+
+if [[ "${1:-}" == "--preflight" ]]; then
+  swift --version
+  swift package --package-path "$ios" dump-package >/dev/null
+  swiftc -frontend -parse "$ios"/App/*.swift
+  python3 -c 'import plistlib,sys; plistlib.load(open(sys.argv[1], "rb"))' "$ios/App/Info.plist"
+  echo "Swift source parse, SwiftPM manifest and plist passed; no iOS compilation was performed."
+  exit 0
+fi
+
+# xtool installs a user-provided, licensed Xcode SDK here. No SDK is bundled.
+sdk_bundle="${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/swiftpm}/swift-sdks/darwin.artifactbundle"
+if [[ -z "${XDG_CONFIG_HOME:-}" ]]; then
+  sdk_bundle="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle"
+fi
+if [[ ! -f "$sdk_bundle/swift-sdk.json" ]]; then
+  echo "iOS SDK missing: run xtool sdk install --slim /path/to/Xcode.xip" >&2
+  exit 1
+fi
+sdk_root="$(python3 - "$sdk_bundle" <<'PY'
+import json, pathlib, sys
+bundle = pathlib.Path(sys.argv[1])
+definition = json.loads((bundle / "swift-sdk.json").read_text())
+print((bundle / definition["targetTriples"]["arm64-apple-ios"]["sdkRootPath"]).resolve(strict=True))
+PY
+)"
+test -d "$sdk_root/System/Library/Frameworks/SwiftUI.framework"
+mkdir -p "$build"
+export CARGO_TARGET_DIR="$build/linux-target"
+toolchain="$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' plugins/flspeak_ffi/rust/rust-toolchain.toml)"
+test -n "$toolchain"
+rustup toolchain install "$toolchain" --profile minimal
+rustup target add --toolchain "$toolchain" "$target"
+clang_bin="$(dirname "$(command -v swiftc)")/clang"
+if [[ ! -x "$clang_bin" ]]; then clang_bin="$(command -v clang)"; fi
+ar_bin="$(dirname "$clang_bin")/llvm-ar"
+if [[ ! -x "$ar_bin" ]]; then ar_bin="$(command -v llvm-ar)"; fi
+(
+  export SDKROOT="$sdk_root"
+  export CC_aarch64_apple_ios="$clang_bin" AR_aarch64_apple_ios="$ar_bin"
+  export CFLAGS_aarch64_apple_ios="-target arm64-apple-ios26.0 -isysroot $sdk_root"
+  export CXXFLAGS_aarch64_apple_ios="$CFLAGS_aarch64_apple_ios"
+  export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="$CFLAGS_aarch64_apple_ios"
+  cargo "+$toolchain" rustc --locked --release -p flspeak_ios --target "$target" -- --print native-static-libs 2>&1 | tee "$build/linux-rust.log"
+)
+test -s "$CARGO_TARGET_DIR/$target/release/libflspeak_ios.a"
+
+# Include the native link flags reported by rustc (frameworks/libraries vary with the dependency graph).
+native_flags=()
+while IFS= read -r token; do
+  native_flags+=(-Xlinker "$token")
+done < <(python3 - "$build/linux-rust.log" <<'PY'
+import re, shlex, sys
+log = open(sys.argv[1]).read()
+matches = re.findall(r"native-static-libs: ([^\r\n]+)", log)
+if matches:
+    for token in shlex.split(matches[-1]):
+        print(token)
+PY
+)
+unset SDKROOT
+swift build --package-path "$ios" --scratch-path "$build/linux-swift" --swift-sdk arm64-apple-ios --configuration release --build-system native "${native_flags[@]}"
+bin_dir="$(swift build --package-path "$ios" --scratch-path "$build/linux-swift" --swift-sdk arm64-apple-ios --configuration release --build-system native --show-bin-path)"
+test -s "$bin_dir/FlSpeak"
+file "$bin_dir/FlSpeak"
+file "$bin_dir/FlSpeak" | grep -E 'Mach-O.*arm64'
+# Package only the app. Never package the Apple SDK or the Rust build directory.
+payload="$build/linux-package/Payload"
+app="$payload/FlSpeak.app"
+rm -rf "$build/linux-package"
+mkdir -p "$app"
+install -m 755 "$bin_dir/FlSpeak" "$app/FlSpeak"
+icon="$root/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png"
+for size in 120 180 152 167; do
+  convert "$icon" -resize "${size}x${size}" "$app/AppIcon${size}.png"
+done
+python3 - "$ios/App/Info.plist" "$ios/project.yml" "$app/Info.plist" <<'PY'
+import plistlib, re, sys
+with open(sys.argv[1], "rb") as f:
+    info = plistlib.load(f)
+project = open(sys.argv[2]).read()
+def setting(name):
+    return re.search(r'^\s*' + name + r':\s*"?([^"\s]+)"?\s*$', project, re.M).group(1)
+info.update(CFBundleExecutable="FlSpeak", CFBundleName="FlSpeak",
+    CFBundleIdentifier=setting("PRODUCT_BUNDLE_IDENTIFIER"),
+    CFBundleShortVersionString=setting("MARKETING_VERSION"),
+    CFBundleVersion=setting("CURRENT_PROJECT_VERSION"),
+    MinimumOSVersion=setting("IPHONEOS_DEPLOYMENT_TARGET"),
+    CFBundleSupportedPlatforms=["iPhoneOS"],
+    UIDeviceFamily=[1, 2], UIRequiredDeviceCapabilities=["arm64"],
+    CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon120", "AppIcon180"]}},
+    **{"CFBundleIcons~ipad": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon152", "AppIcon167"]}}})
+with open(sys.argv[3], "wb") as f:
+    plistlib.dump(info, f)
+PY
+ipa="$build/FlSpeak-iOS-Linux-unsigned.ipa"
+rm -f "$ipa"
+(cd "$build/linux-package" && zip -q -r "$ipa" Payload)
+unzip -t "$ipa"
+echo "Unsigned IPA: $ipa"

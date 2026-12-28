@@ -25,6 +25,8 @@ open ios/FlSpeak.xcodeproj
 
 使用 Xcode 选择自己的开发者团队及 Bundle ID 签名。GitHub Actions 的 **iOS native** workflow 自动构建未签名 IPA，需自行签名后安装。编译产物不提交到仓库。
 
+Linux/Windows WSL 实验性交叉编译版本请参阅 [LINUX.md](LINUX.md)。其 GitHub Actions 独立于 macOS runner，但必须提供合法授权的 Apple SDK 才能真正编译，不包含模拟器或实机验证。
+
 ## 架构与安全
 
 SwiftUI -> JSON C ABI -> SessionHandle -> Session Actor；前端只读取水合快照及调用会话命令，不绕过协议/权限/加密凭据边界。JSON 快照仅含展示所需字段，不包括服务器密码或私钥。C 字符串由 Rust 分配及释放。前台刷新暂停于后台，Rust 会话按现有浅休眠模式运行。初版不使用 Flutter 生成的桥接代码。
