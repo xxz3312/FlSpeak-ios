@@ -3,14 +3,31 @@
 This route is independent of Xcode/macOS runners. The existing Xcode project is unchanged.
 It uses SwiftPM and xtool 1.27.0 with Swift 6.4, Rust's arm64 iOS target, and an iPhoneOS SDK extracted from your authorized Xcode 27.1 download. SwiftUI and iOS frameworks are proprietary and not included in this repository.
 
-## GitHub Actions
+## Recommended: prebuilt slim xtool SDK
 
-1. Download Xcode 27.1 from https://developer.apple.com/download/all/?q=Xcode after signing in and reviewing Apple's applicable license.
-2. **Only if your license permits the selected CI environment**, make the XIP accessible through authorized private storage with a short-lived HTTPS URL. Never commit or publish the Xcode/SDK files, or share an Apple ID/password. Do not use a public SDK mirror.
-3. In this repository's Settings → Secrets and variables → Actions, create `IOS_XCODE_XIP_URL` containing the private HTTPS URL. Optionally create `IOS_XCODE_XIP_SHA256` with your verified SHA-256 digest.
-4. Run **iOS Linux (experimental)** from Actions. An unsigned arm64 IPA will be uploaded only if both Rust and SwiftUI actually compile and the Mach-O and ZIP checks succeed. Without the secret the build deliberately fails with a clear SDK error; the separate Swift syntax/manifest/plist checks still run.
+Use an authorized Xcode 27.1 XIP or existing Xcode.app. Downloading Xcode is free with an Apple Account: https://developer.apple.com/download/all/?q=Xcode. On a machine with xtool **1.27.0** installed, create a slim SDK targeting the GitHub-hosted x86_64 Linux runner, even if the preparation machine is ARM64:
 
-No Apple account is required by xtool for SDK-only installation and unsigned builds. No Apple SDK is uploaded or cached by this workflow. Apple licensing restrictions still apply; use a native Mac if the selected environment is not permitted.
+```bash
+mkdir -p sdk
+xtool sdk build --arch x86_64 /path/to/Xcode.xip ./sdk
+# A path to Xcode.app also works instead of the XIP.
+tar -C sdk -czf darwin.xtoolsdk.tar.gz darwin.xtoolsdk
+sha256sum darwin.xtoolsdk.tar.gz
+```
+
+On macOS use `shasum -a 256 darwin.xtoolsdk.tar.gz` instead of `sha256sum`.
+
+1. **Only if your license permits the selected CI environment**, put `darwin.xtoolsdk.tar.gz` in authorized private storage and create a short-lived HTTPS download URL. Never commit or publish the SDK archive or share Apple Account credentials.
+2. In the fork's Settings → Secrets and variables → Actions, add `IOS_XTOOL_SDK_URL` (the private HTTPS URL) and `IOS_XTOOL_SDK_SHA256` (the 64-character digest of this exact archive).
+3. Run **iOS Linux (experimental)**. The runner verifies the digest, extracts the archive, checks the Linux linker architecture and registers the SDK with xtool. No full Xcode extraction happens on the runner.
+
+If both inputs are configured, the prepared SDK takes precedence. If the prepared SDK is invalid, the build fails instead of silently downloading a full XIP. An unsigned ARM64 IPA is uploaded only if Rust and SwiftUI actually compile and the executable and archive checks pass.
+
+## Fallback: Xcode XIP
+
+If you cannot prepare the SDK locally but have an authorized XIP, create `IOS_XCODE_XIP_URL` with a private HTTPS URL and optionally `IOS_XCODE_XIP_SHA256`. Leave `IOS_XTOOL_SDK_URL` unset. The runner then installs the SDK via `xtool sdk install --slim`.
+
+Without either URL the build reports an explicit missing-SDK error; the separate Swift syntax/manifest/plist checks still run. No Apple account is required by xtool for SDK-only installation and unsigned builds. No Apple SDK is uploaded or cached by this workflow. Apple licensing restrictions still apply; use a native Mac if the selected environment is not permitted.
 
 ## Local Linux runner
 
@@ -18,7 +35,10 @@ Install Swift 6.4, xtool 1.27.0, rustup, clang, LLVM, ImageMagick, zip and unzip
 Use a locally authorized SDK download and enough disk for extraction and compilation:
 
 ```bash
-xtool sdk install --slim /path/to/Xcode.xip
+# If the directory has already been extracted:
+xtool sdk install /path/to/darwin.xtoolsdk
+# Or create/install a slim SDK directly from the original XIP:
+# xtool sdk install --slim /path/to/Xcode.xip
 bash ios/build-linux.sh --preflight
 bash ios/build-linux.sh
 ```

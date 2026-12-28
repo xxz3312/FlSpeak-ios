@@ -22,7 +22,7 @@ if [[ -z "${XDG_CONFIG_HOME:-}" ]]; then
   sdk_bundle="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle"
 fi
 if [[ ! -f "$sdk_bundle/swift-sdk.json" ]]; then
-  echo "iOS SDK missing: run xtool sdk install --slim /path/to/Xcode.xip" >&2
+  echo "iOS SDK missing: install darwin.xtoolsdk or run xtool sdk install --slim /path/to/Xcode.xip" >&2
   exit 1
 fi
 sdk_root="$(python3 - "$sdk_bundle" <<'PY'
