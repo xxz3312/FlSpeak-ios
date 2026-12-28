@@ -1,7 +1,6 @@
 # Linux iOS cross-compilation (experimental)
 
-This route is independent of Xcode/macOS runners. The existing Xcode project is unchanged.
-It uses SwiftPM and xtool 1.27.0 with Swift 6.4, Rust's arm64 iOS target, and an iPhoneOS SDK extracted from your authorized Xcode 27.1 download. SwiftUI and iOS frameworks are proprietary and not included in this repository.
+This route is independent of Xcode/macOS runners. The existing Xcode project is unchanged. It uses SwiftPM and xtool 1.27.0 with Swift 6.4, Rust's arm64 iOS target, and an iPhoneOS SDK extracted from your authorized Xcode 27.1 download. SwiftUI and iOS frameworks are proprietary and not included in this repository.
 
 ## Recommended: prebuilt slim xtool SDK
 
@@ -31,8 +30,7 @@ Without either URL the build reports an explicit missing-SDK error; the separate
 
 ## Local Linux runner
 
-Install Swift 6.4, xtool 1.27.0, rustup, clang, LLVM, ImageMagick, zip and unzip.
-Use a locally authorized SDK download and enough disk for extraction and compilation:
+Install Swift 6.4, xtool 1.27.0, rustup, clang, LLVM, ImageMagick, zip and unzip. Use a locally authorized SDK download and enough disk for extraction and compilation:
 
 ```bash
 # If the directory has already been extracted:
