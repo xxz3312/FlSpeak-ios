@@ -1,0 +1,58 @@
+name: iOS native
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, ios/swiftui]
+    paths:
+      - 'ios/**'
+      - 'core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/ios-build.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Xcode and Rust
+        run: |
+          xcodebuild -version
+          rustup --version
+          brew install xcodegen
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ios/build/target
+          key: ios-arm64-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'plugins/flspeak_ffi/rust/rust-toolchain.toml') }}
+          restore-keys: ios-arm64-${{ runner.os }}-
+      - name: Rust tests and XCFramework
+        run: |
+          toolchain="$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' plugins/flspeak_ffi/rust/rust-toolchain.toml)"
+          rustup toolchain install "${toolchain:-stable}" --profile minimal
+          cargo "+${toolchain:-stable}" test --locked -p flspeak_ios
+          bash ios/build-core.sh
+      - name: Build unsigned iPhone / iPad app
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/FlSpeak.xcodeproj -scheme FlSpeak -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p ios/build/Payload
+          cp -R ios/build/DerivedData/Build/Products/Release-iphoneos/FlSpeak.app ios/build/Payload/
+          cd ios/build
+          ditto -c -k --keepParent Payload FlSpeak-iOS-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlSpeak-iOS-unsigned
+          path: ios/build/FlSpeak-iOS-unsigned.ipa
+          if-no-files-found: error

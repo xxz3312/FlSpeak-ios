@@ -1,0 +1,4 @@
+module FlSpeakCore {
+    header "FlSpeakCore.h"
+    export *
+}

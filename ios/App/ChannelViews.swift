@@ -1,0 +1,224 @@
+import SwiftUI
+
+struct ChannelsView: View {
+    @EnvironmentObject private var store: SessionStore
+    @State private var search = ""
+    @State private var collapsed = Set<UInt64>()
+    @State private var passwordChannel: VoiceChannel?
+    @State private var channelPassword = ""
+    @State private var selectedMember: Member?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if !store.snapshot.active {
+                    ContentUnavailableView {
+                        Label("未连接服务器", systemImage: "waveform.slash")
+                    } description: { Text("连接服务器后查看频道与成员。") }
+                    actions: { Button("选择服务器") { store.tab = .servers }.buttonStyle(.borderedProminent) }
+                } else if !store.snapshot.connected {
+                    VStack(spacing: 20) {
+                        ProgressView().controlSize(.large)
+                        Text(store.snapshot.stateLabel).font(.headline)
+                        Button("取消连接", role: .destructive) { Task { await store.disconnect() } }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        Section {
+                            HStack(alignment: .center, spacing: 12) {
+                                Image(systemName: "waveform.circle.fill").font(.system(size: 38)).foregroundStyle(.green)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(store.snapshot.currentChannel?.name ?? "当前频道").font(.headline)
+                                    HStack(spacing: 6) {
+                                        Text("已连接")
+                                        if let ping = store.snapshot.ping { Text("· \(Int(ping.rounded())) ms") }
+                                    }.font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text("\(store.snapshot.clients.count) 人").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            }.padding(.vertical, 8)
+                        }
+                        Section("频道") {
+                            ForEach(visibleRows) { row in
+                                channelRow(row)
+                                if !collapsed.contains(row.id) || !search.isEmpty {
+                                    ForEach(filteredMembers(row.id)) { member in
+                                        Button { selectedMember = member } label: {
+                                            MemberRow(member: member, speaking: store.snapshot.speaking.contains(member.id), selfMember: member.id == store.snapshot.clientId)
+                                        }.buttonStyle(.plain).padding(.leading, CGFloat(row.depth) * 14 + 30)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .searchable(text: $search, prompt: "搜索频道或成员")
+                    .safeAreaInset(edge: .bottom, spacing: 0) { VoiceControls() }
+                }
+            }
+            .navigationTitle(store.snapshot.activeServer?.label ?? "频道")
+            .toolbar {
+                if store.snapshot.active {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("断开连接", systemImage: "phone.down.fill", role: .destructive) { Task { await store.disconnect() } }.tint(.red)
+                    }
+                }
+            }
+            .sheet(item: $passwordChannel) { channel in
+                NavigationStack {
+                    Form { SecureField("频道密码", text: $channelPassword) }
+                        .navigationTitle(channel.name).navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("取消") { passwordChannel = nil } }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("加入") { let password = channelPassword; passwordChannel = nil; Task { await store.move(channel, password: password) } }
+                            }
+                        }
+                }.presentationDetents([.medium])
+            }
+            .sheet(item: $selectedMember) { MemberDetails(member: $0) }
+        }
+    }
+
+    private var visibleRows: [Snapshot.ChannelRow] {
+        if !search.isEmpty {
+            return store.snapshot.orderedChannels.filter { $0.channel.name.localizedCaseInsensitiveContains(search) || !filteredMembers($0.id).isEmpty }
+        }
+        var hiddenDepth: Int?
+        return store.snapshot.orderedChannels.filter { row in
+            if let depth = hiddenDepth, row.depth > depth { return false }
+            hiddenDepth = collapsed.contains(row.id) ? row.depth : nil
+            return true
+        }
+    }
+
+    private func filteredMembers(_ channel: UInt64) -> [Member] {
+        store.snapshot.clients.filter { $0.channelId == channel && (search.isEmpty || $0.nickname.localizedCaseInsensitiveContains(search) || store.snapshot.channels.first(where: { $0.id == channel })?.name.localizedCaseInsensitiveContains(search) == true) }
+            .sorted { $0.nickname.localizedStandardCompare($1.nickname) == .orderedAscending }
+    }
+
+    private func channelRow(_ row: Snapshot.ChannelRow) -> some View {
+        let selected = row.id == store.snapshot.channelId
+        return HStack(spacing: 8) {
+            Button {
+                if collapsed.contains(row.id) { collapsed.remove(row.id) } else { collapsed.insert(row.id) }
+            } label: {
+                Image(systemName: collapsed.contains(row.id) ? "chevron.right" : "chevron.down")
+                    .font(.caption.weight(.semibold)).frame(width: 26, height: 32)
+            }.buttonStyle(.borderless)
+                .accessibilityLabel(collapsed.contains(row.id) ? "展开频道" : "折叠频道")
+            Button {
+                guard !selected else { return }
+                if row.channel.passwordProtected { channelPassword = ""; passwordChannel = row.channel }
+                else { Task { await store.move(row.channel) } }
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: row.channel.passwordProtected ? "lock.fill" : "speaker.wave.2")
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    Text(row.channel.name).fontWeight(selected ? .semibold : .regular)
+                    Spacer()
+                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(store.busy)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+        }.padding(.leading, CGFloat(row.depth) * 14)
+    }
+}
+
+struct MemberRow: View {
+    let member: Member
+    let speaking: Bool
+    let selfMember: Bool
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack(alignment: .bottomTrailing) {
+                Circle().fill(speaking ? Color.green.opacity(0.18) : Color.secondary.opacity(0.13))
+                    .frame(width: 34, height: 34)
+                Text(String(member.nickname.prefix(1)).uppercased())
+                    .font(.subheadline.weight(.semibold)).frame(width: 34, height: 34)
+                if speaking { Circle().fill(.green).frame(width: 9, height: 9) }
+            }.accessibilityHidden(true)
+            Text(member.nickname).lineLimit(1)
+            if selfMember { Text("你").font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            if member.away { Image(systemName: "moon.fill").foregroundStyle(.secondary).accessibilityLabel("离开") }
+            if member.inputMuted { Image(systemName: "mic.slash").foregroundStyle(.secondary).accessibilityLabel("静音") }
+            if member.outputMuted { Image(systemName: "speaker.slash").foregroundStyle(.secondary).accessibilityLabel("禁听") }
+            if speaking { Image(systemName: "waveform").foregroundStyle(.green).accessibilityLabel("正在发言") }
+        }.font(.subheadline)
+    }
+}
+
+struct VoiceControls: View {
+    @EnvironmentObject private var store: SessionStore
+    @State private var pressing = false
+    var body: some View {
+        VStack(spacing: 12) {
+            if store.snapshot.pttMode {
+                HStack {
+                    Image(systemName: pressing ? "waveform" : "mic.fill")
+                    Text(pressing ? "正在发言" : "按住说话").fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity).padding(14)
+                .foregroundStyle(pressing ? Color.white : Color.primary)
+                .background(pressing ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+                .onLongPressGesture(minimumDuration: 60, maximumDistance: 80, pressing: { value in
+                    pressing = value
+                    store.setPtt(value)
+                }, perform: {})
+                .accessibilityLabel("按住说话")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: Text("切换发言")) { pressing.toggle(); store.setPtt(pressing) }
+                .onDisappear { pressing = false; store.setPtt(false) }
+            }
+            HStack(spacing: 18) {
+                voiceButton(store.snapshot.muted ? "取消静音" : "静音", icon: store.snapshot.muted ? "mic.slash.fill" : "mic.fill", active: store.snapshot.muted, op: "mute")
+                voiceButton(store.snapshot.deafened ? "取消禁听" : "禁听", icon: store.snapshot.deafened ? "speaker.slash.fill" : "headphones", active: store.snapshot.deafened, op: "deafen")
+                Button { store.chatScope = .channel; store.tab = .chat } label: {
+                    Image(systemName: "bubble.left.and.bubble.right").frame(maxWidth: .infinity).frame(height: 44)
+                }.accessibilityLabel("频道聊天")
+                Button(role: .destructive) { Task { await store.disconnect() } } label: {
+                    Image(systemName: "phone.down.fill").frame(maxWidth: .infinity).frame(height: 44)
+                }.accessibilityLabel("断开连接").tint(.red)
+            }.font(.title3.weight(.semibold)).buttonStyle(.borderless)
+        }.padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
+    }
+    private func voiceButton(_ label: String, icon: String, active: Bool, op: String) -> some View {
+        Button { Task { await store.perform(["op":op,"enabled":!active]) } } label: {
+            Image(systemName: icon).frame(maxWidth: .infinity).frame(height: 44)
+                .foregroundStyle(active ? Color.red : Color.primary)
+        }.accessibilityLabel(label).disabled(store.busy)
+    }
+}
+
+struct MemberDetails: View {
+    @EnvironmentObject private var store: SessionStore
+    @Environment(\.dismiss) private var dismiss
+    let member: Member
+    @State private var poke = ""
+    @State private var volume = 0.0
+    @State private var muted = false
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    MemberRow(member: member, speaking: store.snapshot.speaking.contains(member.id), selfMember: member.id == store.snapshot.clientId)
+                }
+                if member.id != store.snapshot.clientId {
+                    Section {
+                        Button("发送私聊", systemImage: "message") { store.chatScope = .direct(member.uid); store.tab = .chat; dismiss() }
+                        TextField("戳一戳消息", text: $poke)
+                        Button("发送戳一戳") { Task { if await store.perform(["op":"poke","client_id":member.id,"message":poke]) { dismiss() } } }
+                            .disabled(poke.isEmpty || store.busy)
+                    }
+                    Section("本地音量") {
+                        Toggle("静音此成员", isOn: $muted)
+                        Slider(value: $volume, in: -100...100, step: 5) { Text("音量调整") }
+                        Text("\(Int(volume))%").monospacedDigit().foregroundStyle(.secondary)
+                        Button("应用") { Task { if await store.perform(["op":"member_audio", "uid":member.uid, "volume":Int(volume),"muted":muted]) { dismiss() } } }
+                    }
+                }
+            }.navigationTitle(member.nickname).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }.presentationDetents([.medium, .large])
+    }
+}

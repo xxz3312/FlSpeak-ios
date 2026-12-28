@@ -1,0 +1,179 @@
+//! Native iOS control boundary. PCM and protocol ownership remain in session.
+use serde::Deserialize;
+use serde_json::{Value, json};
+use session::{ConnectAuthOptions, PowerMode, SessionHandle, SessionState, SettingsManager};
+use std::{ffi::{CStr, CString, c_char}, path::PathBuf, sync::{Mutex, OnceLock}};
+use tokio::runtime::{Builder, Runtime};
+
+struct Core {
+    runtime: Runtime,
+    handle: SessionHandle,
+}
+static CORE: Mutex<Option<std::sync::Arc<Core>>> = Mutex::new(None);
+static INIT: OnceLock<Mutex<()>> = OnceLock::new();
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Command {
+    Init { path: String, cache: String },
+    Snapshot,
+    Add { label: String, address: String, password: Option<String> },
+    Edit { id: String, label: String, address: String, password: Option<String> },
+    Remove { id: String },
+    Connect { id: String, nickname: String, password: Option<String>, channel_password: Option<String> },
+    Disconnect,
+    Move { client_id: i32, channel_id: u64, password: Option<String> },
+    Text { target_mode: i32, target_id: u64, message: String },
+    Mute { enabled: bool },
+    Deafen { enabled: bool },
+    Away { enabled: bool },
+    PttMode { enabled: bool },
+    PttActive { enabled: bool },
+    Permission { enabled: bool },
+    Reconnect { enabled: bool },
+    Noise { enabled: bool },
+    Gain { db: i32 },
+    Power { background: bool },
+    Poke { client_id: i32, message: String },
+    MemberAudio { uid: String, volume: i32, muted: bool },
+}
+
+fn initialize(path: String, cache: String) -> Result<Value, String> {
+    let _guard = INIT.get_or_init(|| Mutex::new(())).lock().map_err(|_| "Initialization locked")?;
+    if CORE.lock().map_err(|_| "Session locked")?.is_some() { return Ok(json!(null)); }
+    let path = PathBuf::from(path);
+    let parent = path.parent().ok_or("Invalid data directory")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let cache = PathBuf::from(cache);
+    std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    SettingsManager::ensure_initialized(path.clone())?;
+    session::configure_media_cache_dir(parent.to_path_buf(), cache);
+    session::logging::init(&parent.join("Logs")).map_err(|e| e.to_string())?;
+    let runtime = Builder::new_multi_thread().enable_all().worker_threads(2).build().map_err(|e| e.to_string())?;
+    let handle = SessionHandle::spawn(path).map_err(|e| e.to_string())?;
+    runtime.block_on(handle.set_mic_permitted(false)).map_err(|e| e.to_string())?;
+    *CORE.lock().map_err(|_| "Session locked")? = Some(std::sync::Arc::new(Core { runtime, handle }));
+    Ok(json!(null))
+}
+
+fn run(command: Command) -> Result<Value, String> {
+    let command = match command {
+        Command::Init { path, cache } => return initialize(path, cache),
+        other => other,
+    };
+    let core = CORE.lock().map_err(|_| "Session locked")?.clone().ok_or("Session not initialized")?;
+    core.runtime.block_on(async {
+        let h = &core.handle;
+        macro_rules! call { ($e:expr) => { $e.await.map_err(|e| e.to_string())? }; }
+        match command {
+            Command::Snapshot => {
+                let s = call!(h.hydrate());
+                let (state, client_id, channel_id) = match s.state {
+                    SessionState::Disconnected => ("disconnected", 0, 0),
+                    SessionState::Connecting => ("connecting", 0, 0),
+                    SessionState::Connected { client_id, channel_id } => ("connected", client_id, channel_id),
+                    SessionState::Reconnecting { .. } => ("reconnecting", 0, 0),
+                };
+                let servers: Vec<_> = s.servers.iter().map(|x| json!({
+                    "id": x.id, "label": x.label, "host": x.host, "port": x.port,
+                    "explicit_port": x.explicit_port, "has_password": x.has_server_password()
+                })).collect();
+                let channels: Vec<_> = s.channels.iter().map(|x| json!({
+                    "id": x.id, "parent_id": x.parent_id, "name": x.name, "order": x.order,
+                    "password_protected": x.password_protected.unwrap_or(false)
+                })).collect();
+                let clients: Vec<_> = s.clients.iter().map(|x| json!({
+                    "id": x.id, "nickname": x.nickname, "uid": x.uid, "channel_id": x.channel_id,
+                    "input_muted": x.input_muted.unwrap_or(false), "output_muted": x.output_muted.unwrap_or(false),
+                    "away": x.away.unwrap_or(false)
+                })).collect();
+                let messages: Vec<_> = s.messages.iter().enumerate().map(|(i,x)| json!({
+                    "id": format!("{}:{}:{}:{}", s.connection_epoch, x.at, x.seq, i),
+                    "from": x.from, "from_id": x.from_id, "message": x.message, "target_mode": x.target_mode,
+                    "target_id": x.target_id, "peer_uid": x.peer_uid, "from_self": x.from_self, "at": x.at
+                })).collect();
+                let audio = SettingsManager::with(|x| x.audio.clone())?;
+                return Ok(json!({
+                    "state": state, "client_id": client_id, "channel_id": channel_id,
+                    "active_server_id": s.active_server_id, "servers": servers, "channels": channels,
+                    "clients": clients, "messages": messages, "speaking": s.speaking,
+                    "muted": s.voice.muted, "deafened": s.voice.deafened, "away": s.voice.away,
+                    "ptt_mode": s.voice.ptt_mode, "ptt_active": s.voice.ptt_active,
+                    "input_ready": s.voice.input_ready, "output_ready": s.voice.output_ready,
+                    "noise": audio.noise_suppression, "gain": s.voice.mic_gain_db,
+                    "ping": s.network.and_then(|n| n.round_trip_ms), "secrets_locked": s.secrets_locked
+                }));
+            }
+            Command::Add { label, address, password } => {
+                let mut options = session::ServerProfileOptions::default();
+                if let Some(p) = password.filter(|p| !p.is_empty()) { options.server_password = session::SecretUpdate::Set(p); }
+                call!(h.register_server_with_options(label, address, options));
+            }
+            Command::Edit { id, label, address, password } => {
+                let mut options = session::ServerProfileOptions::default();
+                if let Some(p) = password { options.server_password = if p.is_empty() { session::SecretUpdate::Clear } else { session::SecretUpdate::Set(p) }; }
+                call!(h.update_server_with_options(id, label, address, options));
+            }
+            Command::Remove { id } => { call!(h.remove_server(id)); }
+            Command::Connect { id, nickname, password, channel_password } => {
+                call!(h.connect_with_options(id, nickname, ConnectAuthOptions { server_password: password, default_channel_password: channel_password, ..Default::default() }));
+            }
+            Command::Disconnect => { call!(h.disconnect()); }
+            Command::Move { client_id, channel_id, password } => { call!(h.move_to_channel(client_id, channel_id, password)); }
+            Command::Text { target_mode, target_id, message } => { call!(h.send_text(target_mode, target_id, message)); }
+            Command::Mute { enabled } => { call!(h.set_muted(enabled)); }
+            Command::Deafen { enabled } => { call!(h.set_deafened(enabled)); }
+            Command::Away { enabled } => { call!(h.set_away(enabled)); }
+            Command::PttMode { enabled } => { call!(h.set_ptt_mode(enabled)); }
+            Command::PttActive { enabled } => { call!(h.set_ptt_active(enabled)); }
+            Command::Permission { enabled } => { call!(h.set_mic_permitted(enabled)); }
+            Command::Reconnect { enabled } => { call!(h.set_auto_reconnect(enabled)); }
+            Command::Noise { enabled } => { SettingsManager::update_audio(|x| x.noise_suppression = enabled)?; }
+            Command::Gain { db } => { call!(h.set_mic_gain(db.clamp(-20,20), true)); }
+            Command::Power { background } => { call!(h.set_power_mode(if background { PowerMode::ShallowSleep } else { PowerMode::Foreground })); }
+            Command::Poke { client_id, message } => { call!(h.poke(client_id, message)); }
+            Command::MemberAudio { uid, volume, muted } => { call!(h.set_member_audio(uid, volume, muted, true)); }
+            Command::Init { .. } => return Err("Already initialized".into()),
+        }
+        Ok(json!(null))
+    })
+}
+
+/// Executes a JSON command on a caller-owned worker thread. Returned UTF-8 must be freed here.
+/// # Safety
+/// request must be a valid NUL-terminated string for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fls_ios_call(request: *const c_char) -> *mut c_char {
+    let response = std::panic::catch_unwind(|| {
+        if request.is_null() { return Err("Missing command".into()); }
+        let input = unsafe { CStr::from_ptr(request) }.to_str().map_err(|_| "Invalid UTF-8")?;
+        let command = serde_json::from_str(input).map_err(|_| "Invalid command")?;
+        run(command)
+    }).unwrap_or_else(|_| Err("Session failure".into()));
+    let output = match response {
+        Ok(data) => json!({"ok": true, "data": data}),
+        Err(error) => json!({"ok": false, "error": error}),
+    };
+    CString::new(output.to_string()).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// response must be NULL or an unfreed pointer returned by fls_ios_call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fls_ios_free(response: *mut c_char) {
+    if !response.is_null() { drop(unsafe { CString::from_raw(response) }); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn malformed_command_returns_error() {
+        let input = CString::new("{invalid").expect("test input");
+        let result = unsafe { fls_ios_call(input.as_ptr()) };
+        assert!(!result.is_null());
+        let response: Value = serde_json::from_slice(unsafe { CStr::from_ptr(result) }.to_bytes()).expect("valid response");
+        unsafe { fls_ios_free(result) };
+        assert_eq!(response["ok"], false);
+    }
+}

@@ -7,6 +7,7 @@ members = [
     "core/server",
     "core/session",
     "plugins/flspeak_ffi/rust",
+    "ios/bridge",
 ]
 
 [workspace.package]

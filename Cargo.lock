@@ -1015,6 +1015,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "flspeak_ios"
+version = "0.2.7"
+dependencies = [
+ "serde",
+ "serde_json",
+ "session",
+ "tokio",
+]
+
+[[package]]
 name = "flutter_rust_bridge"
 version = "2.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,49 @@
+name: FlSpeak
+options:
+  bundleIdPrefix: top.zzyzen
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    MARKETING_VERSION: "0.2.7"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  FlSpeak:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: top.zzyzen.flspeak
+        INFOPLIST_FILE: App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        OTHER_LDFLAGS:
+          - "-lc++"
+          - "-lz"
+          - "-framework"
+          - Security
+          - "-framework"
+          - CoreAudio
+          - "-framework"
+          - AudioToolbox
+          - "-framework"
+          - CoreFoundation
+          - "-framework"
+          - SystemConfiguration
+          - "-framework"
+          - AVFoundation
+    dependencies:
+      - framework: build/FlSpeakCore.xcframework
+        embed: false
+schemes:
+  FlSpeak:
+    build:
+      targets:
+        FlSpeak: all
