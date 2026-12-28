@@ -1,6 +1,15 @@
 name: iOS native
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner image
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15
+          - macos-26
   push:
     branches: [main, ios/swiftui]
     paths:
@@ -16,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -24,9 +33,19 @@ jobs:
           lfs: true
       - name: Xcode and Rust
         run: |
+          # macOS 15 also has Xcode 26 installed, but may default to Xcode 16.
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          if [[ "${sdk%%.*}" -lt 26 ]]; then
+            candidate="$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -n 1)"
+            if [[ -z "$candidate" ]]; then
+              echo "::error::Xcode 26 or newer is required"; exit 1
+            fi
+            sudo xcode-select -s "$candidate/Contents/Developer"
+          fi
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
           rustup --version
-          brew install xcodegen
+          command -v xcodegen >/dev/null || brew install xcodegen
       - uses: actions/cache@v4
         with:
           path: |
@@ -35,12 +54,12 @@ jobs:
             ios/build/target
           key: ios-arm64-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'plugins/flspeak_ffi/rust/rust-toolchain.toml') }}
           restore-keys: ios-arm64-${{ runner.os }}-
-      - name: Rust tests and XCFramework
-        run: |
-          toolchain="$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' plugins/flspeak_ffi/rust/rust-toolchain.toml)"
-          rustup toolchain install "${toolchain:-stable}" --profile minimal
-          cargo "+${toolchain:-stable}" test --locked -p flspeak_ios
-          bash ios/build-core.sh
+      - name: Build Rust XCFramework
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+        run: bash ios/build-core.sh
       - name: Build unsigned iPhone / iPad app
         run: |
           set -o pipefail

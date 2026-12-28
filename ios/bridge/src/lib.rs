@@ -2,7 +2,11 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use session::{ConnectAuthOptions, PowerMode, SessionHandle, SessionState, SettingsManager};
-use std::{ffi::{CStr, CString, c_char}, path::PathBuf, sync::{Mutex, OnceLock}};
+use std::{
+    ffi::{CStr, CString, c_char},
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 use tokio::runtime::{Builder, Runtime};
 
 struct Core {
@@ -15,32 +19,91 @@ static INIT: OnceLock<Mutex<()>> = OnceLock::new();
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Command {
-    Init { path: String, cache: String },
+    Init {
+        path: String,
+        cache: String,
+    },
     Snapshot,
-    Add { label: String, address: String, password: Option<String> },
-    Edit { id: String, label: String, address: String, password: Option<String> },
-    Remove { id: String },
-    Connect { id: String, nickname: String, password: Option<String>, channel_password: Option<String> },
+    Add {
+        label: String,
+        address: String,
+        password: Option<String>,
+    },
+    Edit {
+        id: String,
+        label: String,
+        address: String,
+        password: Option<String>,
+    },
+    Remove {
+        id: String,
+    },
+    Connect {
+        id: String,
+        nickname: String,
+        password: Option<String>,
+        channel_password: Option<String>,
+    },
     Disconnect,
-    Move { client_id: i32, channel_id: u64, password: Option<String> },
-    Text { target_mode: i32, target_id: u64, message: String },
-    Mute { enabled: bool },
-    Deafen { enabled: bool },
-    Away { enabled: bool },
-    PttMode { enabled: bool },
-    PttActive { enabled: bool },
-    Permission { enabled: bool },
-    Reconnect { enabled: bool },
-    Noise { enabled: bool },
-    Gain { db: i32 },
-    Power { background: bool },
-    Poke { client_id: i32, message: String },
-    MemberAudio { uid: String, volume: i32, muted: bool },
+    Move {
+        client_id: i32,
+        channel_id: u64,
+        password: Option<String>,
+    },
+    Text {
+        target_mode: i32,
+        target_id: u64,
+        message: String,
+    },
+    Mute {
+        enabled: bool,
+    },
+    Deafen {
+        enabled: bool,
+    },
+    Away {
+        enabled: bool,
+    },
+    PttMode {
+        enabled: bool,
+    },
+    PttActive {
+        enabled: bool,
+    },
+    Permission {
+        enabled: bool,
+    },
+    Reconnect {
+        enabled: bool,
+    },
+    Noise {
+        enabled: bool,
+    },
+    Gain {
+        db: i32,
+    },
+    Power {
+        background: bool,
+    },
+    Poke {
+        client_id: i32,
+        message: String,
+    },
+    MemberAudio {
+        uid: String,
+        volume: i32,
+        muted: bool,
+    },
 }
 
 fn initialize(path: String, cache: String) -> Result<Value, String> {
-    let _guard = INIT.get_or_init(|| Mutex::new(())).lock().map_err(|_| "Initialization locked")?;
-    if CORE.lock().map_err(|_| "Session locked")?.is_some() { return Ok(json!(null)); }
+    let _guard = INIT
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .map_err(|_| "Initialization locked")?;
+    if CORE.lock().map_err(|_| "Session locked")?.is_some() {
+        return Ok(json!(null));
+    }
     let path = PathBuf::from(path);
     let parent = path.parent().ok_or("Invalid data directory")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -49,10 +112,17 @@ fn initialize(path: String, cache: String) -> Result<Value, String> {
     SettingsManager::ensure_initialized(path.clone())?;
     session::configure_media_cache_dir(parent.to_path_buf(), cache);
     session::logging::init(&parent.join("Logs")).map_err(|e| e.to_string())?;
-    let runtime = Builder::new_multi_thread().enable_all().worker_threads(2).build().map_err(|e| e.to_string())?;
+    let runtime = Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .map_err(|e| e.to_string())?;
     let handle = SessionHandle::spawn(path).map_err(|e| e.to_string())?;
-    runtime.block_on(handle.set_mic_permitted(false)).map_err(|e| e.to_string())?;
-    *CORE.lock().map_err(|_| "Session locked")? = Some(std::sync::Arc::new(Core { runtime, handle }));
+    runtime
+        .block_on(handle.set_mic_permitted(false))
+        .map_err(|e| e.to_string())?;
+    *CORE.lock().map_err(|_| "Session locked")? =
+        Some(std::sync::Arc::new(Core { runtime, handle }));
     Ok(json!(null))
 }
 
@@ -61,7 +131,11 @@ fn run(command: Command) -> Result<Value, String> {
         Command::Init { path, cache } => return initialize(path, cache),
         other => other,
     };
-    let core = CORE.lock().map_err(|_| "Session locked")?.clone().ok_or("Session not initialized")?;
+    let core = CORE
+        .lock()
+        .map_err(|_| "Session locked")?
+        .clone()
+        .ok_or("Session not initialized")?;
     core.runtime.block_on(async {
         let h = &core.handle;
         macro_rules! call { ($e:expr) => { $e.await.map_err(|e| e.to_string())? }; }
@@ -145,23 +219,32 @@ fn run(command: Command) -> Result<Value, String> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fls_ios_call(request: *const c_char) -> *mut c_char {
     let response = std::panic::catch_unwind(|| {
-        if request.is_null() { return Err("Missing command".into()); }
-        let input = unsafe { CStr::from_ptr(request) }.to_str().map_err(|_| "Invalid UTF-8")?;
+        if request.is_null() {
+            return Err("Missing command".into());
+        }
+        let input = unsafe { CStr::from_ptr(request) }
+            .to_str()
+            .map_err(|_| "Invalid UTF-8")?;
         let command = serde_json::from_str(input).map_err(|_| "Invalid command")?;
         run(command)
-    }).unwrap_or_else(|_| Err("Session failure".into()));
+    })
+    .unwrap_or_else(|_| Err("Session failure".into()));
     let output = match response {
         Ok(data) => json!({"ok": true, "data": data}),
         Err(error) => json!({"ok": false, "error": error}),
     };
-    CString::new(output.to_string()).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+    CString::new(output.to_string())
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
 /// response must be NULL or an unfreed pointer returned by fls_ios_call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fls_ios_free(response: *mut c_char) {
-    if !response.is_null() { drop(unsafe { CString::from_raw(response) }); }
+    if !response.is_null() {
+        drop(unsafe { CString::from_raw(response) });
+    }
 }
 
 #[cfg(test)]
@@ -172,7 +255,8 @@ mod tests {
         let input = CString::new("{invalid").expect("test input");
         let result = unsafe { fls_ios_call(input.as_ptr()) };
         assert!(!result.is_null());
-        let response: Value = serde_json::from_slice(unsafe { CStr::from_ptr(result) }.to_bytes()).expect("valid response");
+        let response: Value = serde_json::from_slice(unsafe { CStr::from_ptr(result) }.to_bytes())
+            .expect("valid response");
         unsafe { fls_ios_free(result) };
         assert_eq!(response["ok"], false);
     }
