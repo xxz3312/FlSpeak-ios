@@ -5,8 +5,10 @@ on:
       runner:
         description: macOS runner image
         type: choice
-        default: macos-latest
+        default: macos-26-intel
         options:
+          - macos-26-intel
+          - macos-15-intel
           - macos-latest
           - macos-15
           - macos-26
@@ -25,7 +27,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    # Use the independent x64 runner pool; the target remains aarch64-apple-ios.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +45,7 @@ jobs:
             fi
             sudo xcode-select -s "$candidate/Contents/Developer"
           fi
+          uname -m
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           rustup --version
@@ -52,8 +56,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ios/build/target
-          key: ios-arm64-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'plugins/flspeak_ffi/rust/rust-toolchain.toml') }}
-          restore-keys: ios-arm64-${{ runner.os }}-
+          key: ios-arm64-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'plugins/flspeak_ffi/rust/rust-toolchain.toml') }}
+          restore-keys: ios-arm64-${{ runner.os }}-${{ runner.arch }}-
       - name: Build Rust XCFramework
         env:
           CARGO_BUILD_JOBS: '2'
@@ -63,7 +67,7 @@ jobs:
       - name: Build unsigned iPhone / iPad app
         run: |
           set -o pipefail
-          xcodebuild -project ios/FlSpeak.xcodeproj -scheme FlSpeak -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          xcodebuild -project ios/FlSpeak.xcodeproj -scheme FlSpeak -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build/DerivedData ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - name: Package unsigned IPA
         run: |
           mkdir -p ios/build/Payload
