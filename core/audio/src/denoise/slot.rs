@@ -15,6 +15,8 @@ use super::{
 
 /// 可注入测试替身的降噪后端抽象，生产路径为 `Df3Engine`。
 pub(crate) trait DenoiseBackend: Send {
+    fn is_coreml(&self) -> bool { false }
+
     fn warmup_subframes(&self) -> usize {
         0
     }
@@ -132,6 +134,14 @@ pub(crate) struct DenoiserSlot {
 impl DenoiserSlot {
     pub(crate) fn new(enabled: bool) -> Self {
         let factory: Arc<BackendFactory> = Arc::new(Box::new(|| {
+            #[cfg(target_os = "ios")]
+            match super::coreml::CoreMlEngine::new() {
+                Ok(engine) => {
+                    crate::log_info!("DF3 Core ML backend loaded (CPU + Neural Engine allowed)");
+                    return Ok(Box::new(engine) as Box<dyn DenoiseBackend>);
+                }
+                Err(err) => crate::log_warn!(error = err.to_string(); "Core ML unavailable; loading Tract CPU fallback"),
+            }
             Df3Engine::build_default().map(|engine| Box::new(engine) as Box<dyn DenoiseBackend>)
         }));
         Self::with_factory(enabled, factory, OVERLOAD_BUDGET, OVERLOAD_STRIKE_LIMIT)
@@ -309,7 +319,7 @@ impl DenoiserSlot {
                     error = err.to_string();
                     "failed to reset DF3 state; degrading to passthrough"
                 );
-                self.transition_active_to_passthrough(drop_immediately);
+                if !self.fallback_if_coreml() { self.transition_active_to_passthrough(drop_immediately); }
             }
             ResetOutcome::None => {}
         }
@@ -472,6 +482,25 @@ impl DenoiserSlot {
         }
     }
 
+    // A failed/over-budget Core ML graph is replaced asynchronously by Tract.
+    // Keep CPU-only for the remainder of this slot, avoiding repeated model compilation.
+    fn fallback_if_coreml(&mut self) -> bool {
+        if !matches!(&self.state, SlotState::Active { backend, .. } if backend.is_coreml()) {
+            return false;
+        }
+        self.discard_pending_transition_backend();
+        self.transition_active_to_passthrough(true);
+        self.factory = Arc::new(Box::new(|| {
+            Df3Engine::build_default().map(|engine| Box::new(engine) as Box<dyn DenoiseBackend>)
+        }));
+        self.generation = self.generation.wrapping_add(1);
+        self.loader = None;
+        self.state = SlotState::Loading;
+        self.spawn_loader_for_current_gen();
+        crate::log_warn!("DF3 switching to Tract CPU fallback");
+        true
+    }
+
     /// 处理一个 10 ms（480 样本）子帧并返回本子帧 `lsnr` 与推理耗时。
     pub(crate) fn process_subframe(&mut self, subframe: &mut [f32]) -> (Option<f32>, Duration) {
         self.poll_loader();
@@ -523,7 +552,7 @@ impl DenoiserSlot {
                     "DF3 warmup subframe failed; degrading to passthrough"
                 );
                 self.transition = None;
-                self.transition_active_to_passthrough(true);
+                if !self.fallback_if_coreml() { self.transition_active_to_passthrough(true); }
             }
             self.last_output_sample = subframe[DF3_HOP_SAMPLES - 1];
             return (None, elapsed);
@@ -554,7 +583,7 @@ impl DenoiserSlot {
                     }
                 }
                 self.last_output_sample = subframe[DF3_HOP_SAMPLES - 1];
-                (Some(lsnr), elapsed)
+                (lsnr.is_finite().then_some(lsnr), elapsed)
             }
             Err(err) => {
                 crate::log_warn!(
@@ -563,7 +592,7 @@ impl DenoiserSlot {
                 );
                 crossfade_from_edge_short(subframe, self.last_output_sample);
                 self.last_output_sample = subframe[DF3_HOP_SAMPLES - 1];
-                self.transition_active_to_passthrough(true);
+                if !self.fallback_if_coreml() { self.transition_active_to_passthrough(true); }
                 (None, elapsed)
             }
         }
@@ -576,7 +605,7 @@ impl DenoiserSlot {
                 stage,
                 overload_strikes,
                 recovery_streak,
-                ..
+                backend,
             } = &mut self.state
             else {
                 return;
@@ -586,6 +615,10 @@ impl DenoiserSlot {
                 *recovery_streak = 0;
                 *overload_strikes = overload_strikes.saturating_add(1);
                 if *overload_strikes >= self.strike_limit {
+                    if backend.is_coreml() {
+                        self.fallback_if_coreml();
+                        return;
+                    }
                     if *stage == DenoiseStage::Full {
                         *stage = DenoiseStage::ErbHighBandOnly;
                         *overload_strikes = 0;
@@ -641,3 +674,4 @@ fn drop_backend_async(backend: Box<dyn DenoiseBackend>) {
         .name("voice-df3-drop".into())
         .spawn(move || drop(backend));
 }
+

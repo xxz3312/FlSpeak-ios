@@ -78,6 +78,10 @@ app="$payload/FlSpeak.app"
 rm -rf "$build/linux-package"
 mkdir -p "$app"
 install -m 755 "$bin_dir/FlSpeak" "$app/FlSpeak"
+bash "$ios/fetch-coreml.sh" "$build/coreml"
+cp -R "$build/coreml/DeepFilterNet3-Streaming.mlpackage" "$app/"
+mkdir -p "$app/CoreML-Licenses"
+cp "$build/coreml/LICENSE-APACHE" "$build/coreml/LICENSE-MIT" "$app/CoreML-Licenses/"
 icon="$root/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png"
 for size in 120 180 152 167; do
   convert "$icon" -resize "${size}x${size}" "$app/AppIcon${size}.png"
@@ -106,3 +110,4 @@ rm -f "$ipa"
 (cd "$build/linux-package" && zip -q -r "$ipa" Payload)
 unzip -t "$ipa"
 echo "Unsigned IPA: $ipa"
+

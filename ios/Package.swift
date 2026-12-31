@@ -30,8 +30,10 @@ let package = Package(
                 .linkedFramework("SystemConfiguration"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("AVFAudio"),
+                .linkedFramework("CoreML"),
             ]
         ),
     ],
     swiftLanguageModes: [.v5]
 )
+

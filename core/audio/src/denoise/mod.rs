@@ -3,6 +3,8 @@
 //! 数学管线（Vorbis 窗 STFT/ISTFT、ERB 滤波器组、指数归一化与复数深滤波）参考
 //! Rikorose/DeepFilterNet（MIT / Apache-2.0），见 `assets/THIRD_PARTY_NOTICES.txt`。
 
+#[cfg(target_os = "ios")]
+mod coreml;
 mod dsp;
 mod engine;
 mod slot;
@@ -734,3 +736,4 @@ mod tests {
         );
     }
 }
+

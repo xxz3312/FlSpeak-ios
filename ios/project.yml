@@ -39,6 +39,16 @@ targets:
           - SystemConfiguration
           - "-framework"
           - AVFoundation
+          - "-framework"
+          - CoreML
+    postBuildScripts:
+      - name: Bundle streaming DF3 graph
+        script: |
+          set -e
+          bash "$SRCROOT/fetch-coreml.sh" "$SRCROOT/build/coreml"
+          mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/CoreML-Licenses"
+          cp -R "$SRCROOT/build/coreml/DeepFilterNet3-Streaming.mlpackage" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/"
+          cp "$SRCROOT/build/coreml/LICENSE-APACHE" "$SRCROOT/build/coreml/LICENSE-MIT" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/CoreML-Licenses/"
     dependencies:
       - framework: build/FlSpeakCore.xcframework
         embed: false
@@ -47,3 +57,4 @@ schemes:
     build:
       targets:
         FlSpeak: all
+
