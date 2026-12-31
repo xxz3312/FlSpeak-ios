@@ -52,9 +52,21 @@ jobs:
             echo 'No iOS SDK provided; no IPA compiled.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+      - name: Detect preinstalled Swift 6.4 toolchain
+        id: swift-host
+        run: |
+          if command -v swift >/dev/null && swift --version | grep -Eq '^Swift version 6\.4([.[:space:]]|$)'; then
+            swift --version
+            echo 'compatible=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'compatible=false' >> "$GITHUB_OUTPUT"
+          fi
       - uses: swift-actions/setup-swift@v3
+        if: steps.swift-host.outputs.compatible != 'true'
         with:
           swift-version: '6.4'
+      - name: Verify Swift compiler
+        run: swift --version
       - name: Install Linux dependencies and xtool
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
