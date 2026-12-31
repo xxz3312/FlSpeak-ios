@@ -19,6 +19,7 @@ struct VoiceChannel: Decodable, Identifiable, Equatable {
     let name: String
     let order: UInt64?
     let passwordProtected: Bool
+    let iconId: UInt32?
 }
 struct Member: Decodable, Identifiable, Equatable {
     let id: Int32
@@ -45,6 +46,7 @@ struct Snapshot: Decodable, Equatable {
     var clientId: Int32 = 0
     var channelId: UInt64 = 0
     var activeServerId: String?
+    var connectionEpoch: UInt64 = 0
     var servers: [ServerProfile] = []
     var channels: [VoiceChannel] = []
     var clients: [Member] = []
@@ -116,3 +118,4 @@ struct Snapshot: Decodable, Equatable {
 enum ChatScope: Hashable {
     case channel, server, direct(String)
 }
+

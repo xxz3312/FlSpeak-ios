@@ -9,6 +9,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=26.0
 
 if [[ "${1:-}" == "--preflight" ]]; then
   swift --version
+  bash -n "$ios/build-icons-linux.sh"
   swift package --package-path "$ios" dump-package >/dev/null
   swiftc -frontend -parse "$ios"/App/*.swift
   python3 -c 'import plistlib,sys; plistlib.load(open(sys.argv[1], "rb"))' "$ios/App/Info.plist"
@@ -34,6 +35,10 @@ PY
 )"
 test -d "$sdk_root/System/Library/Frameworks/SwiftUI.framework"
 mkdir -p "$build"
+# Compile and validate assets before the expensive cross-compilation.
+rm -rf "$build/icon-assets"
+mkdir -p "$build/icon-assets"
+bash "$ios/build-icons-linux.sh" "$build/icon-assets" "$build/icon-info.plist"
 export CARGO_TARGET_DIR="$build/linux-target"
 toolchain="$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' plugins/flspeak_ffi/rust/rust-toolchain.toml)"
 test -n "$toolchain"
@@ -84,12 +89,8 @@ bash "$ios/fetch-coreml.sh" "$build/coreml"
 cp -R "$build/coreml/DeepFilterNet3-Streaming.mlpackage" "$app/"
 mkdir -p "$app/CoreML-Licenses"
 cp "$build/coreml/LICENSE-APACHE" "$build/coreml/LICENSE-MIT" "$app/CoreML-Licenses/"
-icon="$ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
-test -s "$icon"
-for size in 120 180 152 167; do
-  convert "$icon" -resize "${size}x${size}" -alpha off "PNG24:$app/AppIcon${size}.png"
-done
-python3 - "$ios/App/Info.plist" "$ios/project.yml" "$app/Info.plist" <<'PY'
+cp -R "$build/icon-assets/." "$app/"
+python3 - "$ios/App/Info.plist" "$ios/project.yml" "$app/Info.plist" "$build/icon-info.plist" <<'PY'
 import plistlib, re, sys
 with open(sys.argv[1], "rb") as f:
     info = plistlib.load(f)
@@ -102,9 +103,9 @@ info.update(CFBundleExecutable="FlSpeak", CFBundleName="FlSpeak",
     CFBundleVersion=setting("CURRENT_PROJECT_VERSION"),
     MinimumOSVersion=setting("IPHONEOS_DEPLOYMENT_TARGET"),
     CFBundleSupportedPlatforms=["iPhoneOS"],
-    UIDeviceFamily=[1, 2], UIRequiredDeviceCapabilities=["arm64"],
-    CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon120", "AppIcon180"]}},
-    **{"CFBundleIcons~ipad": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon152", "AppIcon167"]}}})
+    UIDeviceFamily=[1, 2], UIRequiredDeviceCapabilities=["arm64"])
+with open(sys.argv[4], "rb") as f:
+    info.update(plistlib.load(f))
 with open(sys.argv[3], "wb") as f:
     plistlib.dump(info, f)
 PY
@@ -113,4 +114,5 @@ rm -f "$ipa"
 (cd "$build/linux-package" && zip -q -r "$ipa" Payload)
 unzip -t "$ipa"
 echo "Unsigned IPA: $ipa"
+
 

@@ -26,7 +26,13 @@ struct ChannelsView: View {
                     List {
                         Section {
                             HStack(alignment: .center, spacing: 12) {
-                                Image(systemName: "waveform.circle.fill").font(.system(size: 38)).foregroundStyle(.green)
+                                if let id = store.snapshot.currentChannel?.iconId,
+                                   let icon = store.channelIcons[id] {
+                                    Image(uiImage: icon).resizable().interpolation(.high).scaledToFit()
+                                        .frame(width: 38, height: 38).accessibilityHidden(true)
+                                } else {
+                                    Image(systemName: "waveform.circle.fill").font(.system(size: 38)).foregroundStyle(.green)
+                                }
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(store.snapshot.currentChannel?.name ?? "当前频道").font(.headline)
                                     HStack(spacing: 6) {
@@ -116,6 +122,10 @@ struct ChannelsView: View {
                         .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                     Text(row.channel.name).fontWeight(selected ? .semibold : .regular)
                     Spacer()
+                    if let id = row.channel.iconId, let icon = store.channelIcons[id] {
+                        Image(uiImage: icon).resizable().interpolation(.high).scaledToFit()
+                            .frame(width: 24, height: 24).accessibilityLabel("自定义频道图标")
+                    }
                     if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(store.busy)
@@ -222,3 +232,4 @@ struct MemberDetails: View {
         }.presentationDetents([.medium, .large])
     }
 }
+

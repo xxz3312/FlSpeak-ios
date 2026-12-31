@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Transparent canvas lets iOS supply the dark app-icon background. -->
+  <defs>
+    <linearGradient id="back" x2="0" y2="1"><stop stop-color="#E978AD"/><stop offset="1" stop-color="#A23C73"/></linearGradient>
+    <linearGradient id="front" x2="0" y2="1"><stop stop-color="#40303D"/><stop offset="1" stop-color="#251D28"/></linearGradient>
+  </defs>
+  <rect x="136" y="214" width="620" height="420" rx="210" fill="url(#back)"/>
+  <rect x="292" y="406" width="596" height="404" rx="202" fill="url(#front)" stroke="#91617D" stroke-width="5"/>
+  <g fill="#F7ADD1">
+    <rect x="437" y="540" width="54" height="136" rx="27"/>
+    <rect x="563" y="490" width="54" height="236" rx="27"/>
+    <rect x="689" y="540" width="54" height="136" rx="27"/>
+  </g>
+</svg>

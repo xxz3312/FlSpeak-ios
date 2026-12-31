@@ -24,6 +24,7 @@ enum Command {
         cache: String,
     },
     Snapshot,
+    ChannelIcon { icon_id: u32, server_id: String, connection_epoch: u64 },
     Add {
         label: String,
         address: String,
@@ -154,7 +155,7 @@ fn run(command: Command) -> Result<Value, String> {
                 })).collect();
                 let channels: Vec<_> = s.channels.iter().map(|x| json!({
                     "id": x.id, "parent_id": x.parent_id, "name": x.name, "order": x.order,
-                    "password_protected": x.password_protected.unwrap_or(false)
+                    "password_protected": x.password_protected.unwrap_or(false), "icon_id": x.icon_id
                 })).collect();
                 let clients: Vec<_> = s.clients.iter().map(|x| json!({
                     "id": x.id, "nickname": x.nickname, "uid": x.uid, "channel_id": x.channel_id,
@@ -169,7 +170,7 @@ fn run(command: Command) -> Result<Value, String> {
                 let audio = SettingsManager::with(|x| x.audio.clone())?;
                 return Ok(json!({
                     "state": state, "client_id": client_id, "channel_id": channel_id,
-                    "active_server_id": s.active_server_id, "servers": servers, "channels": channels,
+                    "active_server_id": s.active_server_id, "connection_epoch": s.connection_epoch, "servers": servers, "channels": channels,
                     "clients": clients, "messages": messages, "speaking": s.speaking,
                     "muted": s.voice.muted, "deafened": s.voice.deafened, "away": s.voice.away,
                     "ptt_mode": s.voice.ptt_mode, "ptt_active": s.voice.ptt_active,
@@ -177,6 +178,26 @@ fn run(command: Command) -> Result<Value, String> {
                     "noise": audio.noise_suppression, "gain": s.voice.mic_gain_db,
                     "ping": s.network.and_then(|n| n.round_trip_ms), "secrets_locked": s.secrets_locked
                 }));
+            }
+            Command::ChannelIcon { icon_id, server_id, connection_epoch } => {
+                // Keep icon IDs scoped to the active connection: identical IDs on another
+                // server must never display that server's image.
+                let before = call!(h.hydrate());
+                if icon_id == 0 || before.connection_epoch != connection_epoch
+                    || before.active_server_id.as_deref() != Some(server_id.as_str())
+                    || !matches!(before.state, SessionState::Connected { .. })
+                    || !before.channels.iter().any(|x| x.icon_id == Some(icon_id)) {
+                    return Err("Channel icon is no longer available".into());
+                }
+                let bytes = call!(h.fetch_icon(icon_id));
+                let after = call!(h.hydrate());
+                if after.connection_epoch != connection_epoch
+                    || after.active_server_id.as_deref() != Some(server_id.as_str())
+                    || !matches!(after.state, SessionState::Connected { .. })
+                    || bytes.is_empty() || bytes.len() > 1024 * 1024 {
+                    return Err("Channel icon unavailable or invalid".into());
+                }
+                return Ok(json!(bytes));
             }
             Command::Add { label, address, password } => {
                 let mut options = session::ServerProfileOptions::default();
@@ -261,3 +282,4 @@ mod tests {
         assert_eq!(response["ok"], false);
     }
 }
+

@@ -1,10 +1,12 @@
 import SwiftUI
 import AVFAudio
 import UIKit
+import ImageIO
 
 @MainActor
 final class SessionStore: ObservableObject {
     @Published private(set) var snapshot = Snapshot()
+    @Published private(set) var channelIcons: [UInt32: UIImage] = [:]
     @Published private(set) var ready = false
     @Published private(set) var busy = false
     @Published var error: String?
@@ -17,6 +19,9 @@ final class SessionStore: ObservableObject {
     private var initializing = false
     private var revision = 0
     private var pttTask: Task<Void, Never>?
+    private var channelIconLoads = Set<UInt32>()
+    private var channelIconRetryAfter: [UInt32: Date] = [:]
+    private var iconScopeGeneration = 0
 
     enum Tab: Hashable { case servers, channels, chat, settings }
 
@@ -48,6 +53,14 @@ final class SessionStore: ObservableObject {
         do {
             let next = try await CoreBridge.snapshot()
             guard version == revision, !Task.isCancelled else { return }
+            if snapshot.activeServerId != next.activeServerId
+                || snapshot.connectionEpoch != next.connectionEpoch
+                || (snapshot.connected && !next.connected) {
+                iconScopeGeneration += 1
+                channelIcons.removeAll()
+                channelIconLoads.removeAll()
+                channelIconRetryAfter.removeAll()
+            }
             if snapshot != next {
                 if snapshot.active && !next.active {
                     deactivateAudio()
@@ -55,8 +68,43 @@ final class SessionStore: ObservableObject {
                 }
                 snapshot = next
             }
+            loadChannelIcons()
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    // File-transfer caching/retries are owned by the existing Rust session. Limit
+    // concurrent requests and never send icon data with the 350 ms snapshot.
+    private func loadChannelIcons() {
+        guard snapshot.connected, let server = snapshot.activeServerId else { return }
+        let epoch = snapshot.connectionEpoch
+        let generation = iconScopeGeneration
+        let now = Date()
+        var ids = [UInt32]()
+        if let id = snapshot.currentChannel?.iconId, id != 0 { ids.append(id) }
+        ids.append(contentsOf: snapshot.channels.compactMap(\.iconId).filter { $0 != 0 })
+        for id in ids {
+            guard channelIconLoads.count < 3 else { break }
+            guard channelIcons[id] == nil, !channelIconLoads.contains(id),
+                  channelIconRetryAfter[id].map({ $0 <= now }) ?? true else { continue }
+            channelIconLoads.insert(id)
+            Task { [weak self] in
+                let bytes = try? await CoreBridge.channelIcon(id, server: server, epoch: epoch)
+                guard let self, self.iconScopeGeneration == generation else { return }
+                self.channelIconLoads.remove(id)
+                if let bytes, let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                   let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 128
+                   ] as CFDictionary) {
+                    self.channelIcons[id] = UIImage(cgImage: thumb)
+                    self.channelIconRetryAfter.removeValue(forKey: id)
+                } else {
+                    self.channelIconRetryAfter[id] = Date().addingTimeInterval(60)
+                }
+            }
         }
     }
 
@@ -200,3 +248,4 @@ final class SessionStore: ObservableObject {
         }
     }
 }
+

@@ -16,4 +16,5 @@ The pinned graph's input/output names and shapes and file hashes were inspected.
 
 ## Size and icon
 
-The Linux and native build scripts check the target-specific Cargo dependency tree, enable final dead-code elimination and strip local/debug symbols from the unsigned app executable before packaging. Keep the desktop Tract model and the remaining audio codecs, networking, TLS and image support intact. The iOS 1024×1024 RGB app icon is full-bleed and opaque; iOS applies its own mask. The original artwork is in `ios/Art/AppIcon.svg`; both packaging paths use the same checked-in PNG.
+The Linux and native build scripts check the target-specific Cargo dependency tree, enable final dead-code elimination and strip local/debug symbols from the unsigned app executable before packaging. Keep the desktop Tract model and the remaining audio codecs, networking, TLS and image support intact. The 1024×1024 app icon includes opaque light, transparent dark and grayscale tinted variants. iOS applies its own mask. Both packaging paths use the same checked-in asset catalog; Linux compiles it using a pinned open-source actool implementation and merges the emitted icon metadata. Device testing is required to confirm OS appearance switching. Editable artwork is in `ios/Art/`.
+

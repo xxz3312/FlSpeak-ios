@@ -29,9 +29,16 @@ enum CoreBridge {
         }.value
     }
 
+    static func channelIcon(_ id: UInt32, server: String, epoch: UInt64) async throws -> Data {
+        let bytes = try await call(["op": "channel_icon", "icon_id": id,
+                                    "server_id": server, "connection_epoch": epoch])
+        return Data(try JSONDecoder().decode([UInt8].self, from: bytes))
+    }
+
     static func snapshot() async throws -> Snapshot {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(Snapshot.self, from: await call(["op": "snapshot"]))
     }
 }
+
