@@ -45,6 +45,9 @@ PY
     linker="$sdk/toolset/bin/orig/ld64.lld"
   fi
   file -L "$linker" | grep -E 'ELF.*x86-64'
+  # Run the linker trampoline and verify the macro server before installation.
+  "$sdk/toolset/bin/ld64.lld" --version
+  test -x "$sdk/OpenAppleMacrosServer"
   xtool sdk install "$sdk"
 elif [[ -n "${XCODE_XIP_URL:-}" ]]; then
   echo "Extracting slim SDK from Xcode XIP..."
