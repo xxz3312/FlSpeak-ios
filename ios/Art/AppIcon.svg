@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- FlSpeak's original overlapping speech capsules and three audio bars,
+       placed on a full-bleed square for the system's own iOS mask. -->
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F5F1F6"/>
+    </linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#D75D91"/>
+      <stop offset="1" stop-color="#AB3E70"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F7DCEB"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#background)"/>
+  <rect x="136" y="227" width="620" height="420" rx="210" fill="#92365D" opacity=".09"/>
+  <rect x="136" y="214" width="620" height="420" rx="210" fill="url(#back)"/>
+  <rect x="292" y="425" width="596" height="404" rx="202" fill="#7F355E" opacity=".09"/>
+  <rect x="292" y="406" width="596" height="404" rx="202" fill="url(#front)" stroke="#FFFFFF" stroke-width="5"/>
+  <g fill="#A44773">
+    <rect x="437" y="540" width="54" height="136" rx="27"/>
+    <rect x="563" y="490" width="54" height="236" rx="27"/>
+    <rect x="689" y="540" width="54" height="136" rx="27"/>
+  </g>
+</svg>

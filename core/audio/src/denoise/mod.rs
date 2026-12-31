@@ -6,12 +6,13 @@
 #[cfg(target_os = "ios")]
 mod coreml;
 mod dsp;
+#[cfg(not(target_os = "ios"))]
 mod engine;
 mod slot;
 
 use std::time::Duration;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 use engine::Df3Engine;
 pub(crate) use slot::DenoiserSlot;
 
@@ -60,6 +61,7 @@ pub enum DenoiseError {
     #[error("DF3 configuration invalid: {0}")]
     InvalidConfig(String),
 
+    #[cfg(not(target_os = "ios"))]
     #[error("DF3 ONNX model error ({stage}): {source}")]
     Model {
         stage: &'static str,
@@ -84,7 +86,7 @@ pub enum DenoiseError {
     MissingOutput(&'static str),
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn shared_test_df3_plans() -> std::sync::Arc<engine::Df3Plans> {
     use std::sync::{Arc, OnceLock};
     static PLANS: OnceLock<Arc<engine::Df3Plans>> = OnceLock::new();
@@ -241,6 +243,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "ios"))]
     #[test]
     fn real_df3_suppresses_stationary_and_transient_noise_while_keeping_speech() {
         let mut engine = Df3Engine::new(shared_test_df3_plans()).unwrap();
@@ -327,6 +330,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "ios"))]
     #[test]
     fn full_and_erb_high_band_preserve_moderate_snr_speech_without_watery_holes() {
         // 回归测试：室内轻噪（lsnr 落在 20..30 dB）不得出现低频 ERB 未监督衰减导致的水声与音量空洞。
@@ -366,6 +370,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "ios"))]
     #[test]
     fn real_df3_preserves_quiet_dynamic_microphone_at_minus_45_dbfs() {
         let mut engine = Df3Engine::new(shared_test_df3_plans()).unwrap();

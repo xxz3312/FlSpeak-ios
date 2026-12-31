@@ -13,7 +13,7 @@ const BINS: usize = 481;
 const LOOKAHEAD: usize = 2;
 
 unsafe extern "C" {
-    fn flspeak_df3_coreml_create() -> *mut c_void;
+    fn flspeak_df3_coreml_create(cpu_only: i32) -> *mut c_void;
     fn flspeak_df3_coreml_destroy(handle: *mut c_void);
     fn flspeak_df3_coreml_reset(handle: *mut c_void);
     fn flspeak_df3_coreml_process(handle: *mut c_void, erb: *const f32,
@@ -22,6 +22,7 @@ unsafe extern "C" {
 
 pub(crate) struct CoreMlEngine {
     handle: NonNull<c_void>,
+    cpu_only: bool,
     dsp: DfDspState,
     history: VecDeque<Vec<Complex32>>,
     current: Vec<Complex32>,
@@ -39,13 +40,13 @@ pub(crate) struct CoreMlEngine {
 unsafe impl Send for CoreMlEngine {}
 
 impl CoreMlEngine {
-    pub(crate) fn new() -> Result<Self, DenoiseError> {
-        let handle = NonNull::new(unsafe { flspeak_df3_coreml_create() })
+    pub(crate) fn new(cpu_only: bool) -> Result<Self, DenoiseError> {
+        let handle = NonNull::new(unsafe { flspeak_df3_coreml_create(i32::from(cpu_only)) })
             .ok_or_else(|| DenoiseError::InvalidConfig("Core ML model unavailable".into()))?;
         let mut dsp = DfDspState::new(48_000, 960, 480, ERB, 2);
         dsp.init_norm_states(DF);
         Ok(Self {
-            handle, dsp,
+            handle, cpu_only, dsp,
             history: (0..ORDER).map(|_| vec![Complex32::default(); BINS]).collect(),
             current: vec![Complex32::default(); BINS],
             enhanced: vec![Complex32::default(); BINS],
@@ -63,6 +64,7 @@ impl Drop for CoreMlEngine {
 }
 impl DenoiseBackend for CoreMlEngine {
     fn is_coreml(&self) -> bool { true }
+    fn can_retry_cpu(&self) -> bool { !self.cpu_only }
     fn warmup_subframes(&self) -> usize { LOOKAHEAD + 1 }
     fn process_subframe(&mut self, input: &[f32], output: &mut [f32],
         _stage: DenoiseStage) -> Result<f32, DenoiseError> {

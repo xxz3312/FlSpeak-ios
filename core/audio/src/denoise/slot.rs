@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, TryRecvError, bounded};
 
 use super::dsp::{crossfade_from_edge_short, crossfade_into};
+#[cfg(not(target_os = "ios"))]
 use super::engine::{DF3_WARMUP_SUBFRAMES, Df3Engine};
 use super::{
     DF3_HOP_SAMPLES, DenoiseError, DenoiseStage, DenoiserRuntimeMode, OVERLOAD_BUDGET,
@@ -16,6 +17,7 @@ use super::{
 /// 可注入测试替身的降噪后端抽象，生产路径为 `Df3Engine`。
 pub(crate) trait DenoiseBackend: Send {
     fn is_coreml(&self) -> bool { false }
+    fn can_retry_cpu(&self) -> bool { false }
 
     fn warmup_subframes(&self) -> usize {
         0
@@ -50,6 +52,7 @@ pub(crate) trait DenoiseBackend: Send {
     fn reset_all(&mut self) -> Result<(), DenoiseError>;
 }
 
+#[cfg(not(target_os = "ios"))]
 impl DenoiseBackend for Df3Engine {
     fn warmup_subframes(&self) -> usize {
         DF3_WARMUP_SUBFRAMES
@@ -135,14 +138,23 @@ impl DenoiserSlot {
     pub(crate) fn new(enabled: bool) -> Self {
         let factory: Arc<BackendFactory> = Arc::new(Box::new(|| {
             #[cfg(target_os = "ios")]
-            match super::coreml::CoreMlEngine::new() {
-                Ok(engine) => {
-                    crate::log_info!("DF3 Core ML backend loaded (CPU + Neural Engine allowed)");
-                    return Ok(Box::new(engine) as Box<dyn DenoiseBackend>);
+            {
+                match super::coreml::CoreMlEngine::new(false) {
+                    Ok(engine) => {
+                        crate::log_info!("DF3 Core ML backend loaded (CPU + Neural Engine allowed)");
+                        Ok(Box::new(engine) as Box<dyn DenoiseBackend>)
+                    }
+                    Err(err) => {
+                        crate::log_warn!(error = err.to_string(); "Core ML accelerator initialization failed; trying same graph on CPU");
+                        super::coreml::CoreMlEngine::new(true)
+                            .map(|engine| Box::new(engine) as Box<dyn DenoiseBackend>)
+                    }
                 }
-                Err(err) => crate::log_warn!(error = err.to_string(); "Core ML unavailable; loading Tract CPU fallback"),
             }
-            Df3Engine::build_default().map(|engine| Box::new(engine) as Box<dyn DenoiseBackend>)
+            #[cfg(not(target_os = "ios"))]
+            {
+                Df3Engine::build_default().map(|engine| Box::new(engine) as Box<dyn DenoiseBackend>)
+            }
         }));
         Self::with_factory(enabled, factory, OVERLOAD_BUDGET, OVERLOAD_STRIKE_LIMIT)
     }
@@ -482,23 +494,29 @@ impl DenoiserSlot {
         }
     }
 
-    // A failed/over-budget Core ML graph is replaced asynchronously by Tract.
-    // Keep CPU-only for the remainder of this slot, avoiding repeated model compilation.
+    // Retry the same Core ML graph with CPU-only placement, without Tract.
+    // A second failure degrades to passthrough; no repeated retries on the capture thread.
     fn fallback_if_coreml(&mut self) -> bool {
-        if !matches!(&self.state, SlotState::Active { backend, .. } if backend.is_coreml()) {
-            return false;
+        #[cfg(target_os = "ios")]
+        {
+            if !matches!(&self.state, SlotState::Active { backend, .. } if backend.can_retry_cpu()) {
+                return false;
+            }
+            self.discard_pending_transition_backend();
+            self.transition_active_to_passthrough(true);
+            self.factory = Arc::new(Box::new(|| {
+                super::coreml::CoreMlEngine::new(true)
+                    .map(|engine| Box::new(engine) as Box<dyn DenoiseBackend>)
+            }));
+            self.generation = self.generation.wrapping_add(1);
+            self.loader = None;
+            self.state = SlotState::Loading;
+            self.spawn_loader_for_current_gen();
+            crate::log_warn!("DF3 switching to Core ML CPU-only fallback");
+            true
         }
-        self.discard_pending_transition_backend();
-        self.transition_active_to_passthrough(true);
-        self.factory = Arc::new(Box::new(|| {
-            Df3Engine::build_default().map(|engine| Box::new(engine) as Box<dyn DenoiseBackend>)
-        }));
-        self.generation = self.generation.wrapping_add(1);
-        self.loader = None;
-        self.state = SlotState::Loading;
-        self.spawn_loader_for_current_gen();
-        crate::log_warn!("DF3 switching to Tract CPU fallback");
-        true
+        #[cfg(not(target_os = "ios"))]
+        { false }
     }
 
     /// 处理一个 10 ms（480 样本）子帧并返回本子帧 `lsnr` 与推理耗时。
@@ -616,7 +634,11 @@ impl DenoiserSlot {
                 *overload_strikes = overload_strikes.saturating_add(1);
                 if *overload_strikes >= self.strike_limit {
                     if backend.is_coreml() {
-                        self.fallback_if_coreml();
+                        // The graph computes both stages together: ERB-only would not reduce inference cost.
+                        if !self.fallback_if_coreml() {
+                            crate::log_warn!("DF3 Core ML CPU-only exceeded realtime budget; using passthrough");
+                            self.transition_active_to_passthrough(false);
+                        }
                         return;
                     }
                     if *stage == DenoiseStage::Full {

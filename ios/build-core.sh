@@ -13,10 +13,12 @@ rustup target add --toolchain "$toolchain" "${targets[@]}"
 mkdir -p ios/build
 args=()
 for target in "${targets[@]}"; do
+  bash ios/check-deps.sh "$toolchain" "$target"
   cargo "+$toolchain" build --locked --release -p flspeak_ios --target "$target"
   args+=(-library "$CARGO_TARGET_DIR/$target/release/libflspeak_ios.a" -headers "$PWD/ios/bridge/include")
 done
 rm -rf ios/build/FlSpeakCore.xcframework
 xcodebuild -create-xcframework "${args[@]}" -output ios/build/FlSpeakCore.xcframework
-cp macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+test -s ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 (cd ios && xcodegen generate)
+

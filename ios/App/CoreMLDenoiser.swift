@@ -13,7 +13,9 @@ private final class CoreMLDenoiser {
     private static let stateInputs = ["h_enc_in", "h_erb_in", "h_df_in"]
     private static let stateOutputs = ["h_enc_out", "h_erb_out", "h_df_out"]
 
-    init() throws {
+    // Swift's static initialization is synchronized. Reuse the compiled package on
+    // fallback / enable toggles instead of repeatedly compiling on the loader thread.
+    private static let compiledModelURL: Result<URL, Error> = Result {
         let url: URL
         if let compiled = Bundle.main.url(forResource: "DeepFilterNet3-Streaming", withExtension: "mlmodelc") {
             url = compiled
@@ -23,8 +25,13 @@ private final class CoreMLDenoiser {
         } else {
             throw Failure.missingModel
         }
+        return url
+    }
+
+    init(cpuOnly: Bool) throws {
+        let url = try Self.compiledModelURL.get()
         let config = MLModelConfiguration()
-        config.computeUnits = .cpuAndNeuralEngine
+        config.computeUnits = cpuOnly ? .cpuOnly : .cpuAndNeuralEngine
         model = try MLModel(contentsOf: url, configuration: config)
 
         func tensor(_ name: String, _ shape: [Int], description: MLModelDescription) throws -> MLMultiArray {
@@ -138,10 +145,12 @@ private final class CoreMLDenoiser {
 }
 
 @_cdecl("flspeak_df3_coreml_create")
-public func flspeakDF3CoreMLCreate() -> UnsafeMutableRawPointer? {
+public func flspeakDF3CoreMLCreate(_ cpuOnly: Int32) -> UnsafeMutableRawPointer? {
     autoreleasepool {
         do {
-            return Unmanaged.passRetained(try CoreMLDenoiser()).toOpaque()
+            let engine = try CoreMLDenoiser(cpuOnly: cpuOnly != 0)
+            NSLog("FlSpeak DF3 Core ML loaded: %@", cpuOnly != 0 ? "CPU-only" : "CPU + Neural Engine")
+            return Unmanaged.passRetained(engine).toOpaque()
         } catch {
             NSLog("FlSpeak DF3 Core ML initialization failed: %@", String(describing: error))
             return nil

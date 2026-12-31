@@ -24,6 +24,8 @@ jobs:
         run: |
           bash -n ios/build-linux.sh
           bash -n ios/install-sdk-linux.sh
+          bash -n ios/check-deps.sh
+          bash -n ios/strip-app.sh
           bash ios/build-linux.sh --preflight
   build:
     needs: preflight
@@ -97,3 +99,4 @@ jobs:
           name: FlSpeak-iOS-Linux-unsigned
           path: ios/build/FlSpeak-iOS-Linux-unsigned.ipa
           if-no-files-found: error
+

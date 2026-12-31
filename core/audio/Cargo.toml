@@ -8,7 +8,7 @@ repository.workspace = true
 
 [features]
 default = []
-# 采集与播放需要系统音频库（Linux 另需 alsa），Opus 与 DF3 均为纯 Rust 实现。
+# 采集与播放需要系统音频库（Linux 另需 alsa），Opus 与 DF3 DSP 使用 Rust；iOS 神经网络使用系统 Core ML。
 # 默认关闭，保证没有这些依赖的机器上 workspace 仍可构建与测试。
 audio = [
     "dep:rusty-opus",
@@ -34,14 +34,18 @@ cpal = { version = "0.18.2", optional = true }
 crossbeam-queue = { version = "0.3", optional = true }
 crossbeam-channel = { workspace = true, optional = true }
 parking_lot = { workspace = true, optional = true }
+realfft = { version = "3.5", optional = true }
+num-complex = { version = "0.4", optional = true }
+symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis", "wav", "pcm", "mp3", "flac"], optional = true }
+
+# Do not build or link Tract or the embedded ONNX archive for iOS.
+# Keep the same audio feature for all consumers; Cargo filters these dependencies by target.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 df3-weights = { workspace = true, optional = true }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
-realfft = { version = "3.5", optional = true }
-num-complex = { version = "0.4", optional = true }
 tract-onnx = { version = "0.23", default-features = false, optional = true }
 tract-pulse = { version = "0.23", optional = true }
-symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis", "wav", "pcm", "mp3", "flac"], optional = true }
 
 [lints]
 workspace = true

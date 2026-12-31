@@ -39,6 +39,7 @@ toolchain="$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' plugins/flspeak_ffi/rust/
 test -n "$toolchain"
 rustup toolchain install "$toolchain" --profile minimal
 rustup target add --toolchain "$toolchain" "$target"
+bash "$ios/check-deps.sh" "$toolchain" "$target"
 clang_bin="$(dirname "$(command -v swiftc)")/clang"
 if [[ ! -x "$clang_bin" ]]; then clang_bin="$(command -v clang)"; fi
 ar_bin="$(dirname "$clang_bin")/llvm-ar"
@@ -67,7 +68,7 @@ if matches:
 PY
 )
 unset SDKROOT
-swift build --package-path "$ios" --scratch-path "$build/linux-swift" --swift-sdk arm64-apple-ios --configuration release --build-system native "${native_flags[@]}"
+swift build --package-path "$ios" --scratch-path "$build/linux-swift" --swift-sdk arm64-apple-ios --configuration release --build-system native -Xlinker -dead_strip "${native_flags[@]}"
 bin_dir="$(swift build --package-path "$ios" --scratch-path "$build/linux-swift" --swift-sdk arm64-apple-ios --configuration release --build-system native --show-bin-path)"
 test -s "$bin_dir/FlSpeak"
 file "$bin_dir/FlSpeak"
@@ -78,13 +79,15 @@ app="$payload/FlSpeak.app"
 rm -rf "$build/linux-package"
 mkdir -p "$app"
 install -m 755 "$bin_dir/FlSpeak" "$app/FlSpeak"
+bash "$ios/strip-app.sh" "$app/FlSpeak"
 bash "$ios/fetch-coreml.sh" "$build/coreml"
 cp -R "$build/coreml/DeepFilterNet3-Streaming.mlpackage" "$app/"
 mkdir -p "$app/CoreML-Licenses"
 cp "$build/coreml/LICENSE-APACHE" "$build/coreml/LICENSE-MIT" "$app/CoreML-Licenses/"
-icon="$root/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png"
+icon="$ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+test -s "$icon"
 for size in 120 180 152 167; do
-  convert "$icon" -resize "${size}x${size}" "$app/AppIcon${size}.png"
+  convert "$icon" -resize "${size}x${size}" -alpha off "PNG24:$app/AppIcon${size}.png"
 done
 python3 - "$ios/App/Info.plist" "$ios/project.yml" "$app/Info.plist" <<'PY'
 import plistlib, re, sys
