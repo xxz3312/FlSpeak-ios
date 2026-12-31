@@ -38,7 +38,13 @@ PY
   test -f "$sdk/darwin-sdk-version.txt"
   test -d "$sdk/Developer"
   # Prebuilt bundles created for another Linux host cannot supply a usable linker.
-  file -L "$sdk/toolset/bin/ld64.lld" | grep -E 'ELF.*x86-64'
+  linker="$sdk/toolset/bin/ld64.lld"
+  test -x "$linker"
+  # xtool 1.27 wraps the real ELF linker with a platform-aware shell script.
+  if [[ -x "$sdk/toolset/bin/orig/ld64.lld" ]]; then
+    linker="$sdk/toolset/bin/orig/ld64.lld"
+  fi
+  file -L "$linker" | grep -E 'ELF.*x86-64'
   xtool sdk install "$sdk"
 elif [[ -n "${XCODE_XIP_URL:-}" ]]; then
   echo "Extracting slim SDK from Xcode XIP..."
