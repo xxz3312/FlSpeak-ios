@@ -20,7 +20,11 @@ final class SessionStore: ObservableObject {
     @Published var routeName = ""
     @Published var isForeground = true
     @Published private(set) var micTestChanging = false
+    @Published private(set) var micTestReading = MicTestReading()
+    @Published private(set) var micTestError: String?
+    @Published private(set) var micTestRunning = false
     private var micTestWanted = false
+    private var micTestGeneration = 0
     private var initializing = false
     private var revision = 0
     private var pttTask: Task<Void, Never>?
@@ -75,6 +79,7 @@ final class SessionStore: ObservableObject {
                     chatScope = .channel
                 }
                 snapshot = next
+                if !micTestChanging { micTestRunning = next.testingMic }
             }
             loadChannelIcons()
         } catch {
@@ -146,8 +151,8 @@ final class SessionStore: ObservableObject {
 
     func connect(_ server: ServerProfile, password: String? = nil, channelPassword: String? = nil, skipDefaultChannel: Bool = false) async {
         guard ready, !busy, !micTestChanging else { return }
-        if snapshot.testingMic { await setMicTest(false) }
-        guard !snapshot.testingMic else { return }
+        if micTestRunning || snapshot.testingMic { await setMicTest(false) }
+        guard !micTestRunning, !snapshot.testingMic else { return }
         let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { error = "请输入昵称"; return }
         UserDefaults.standard.set(name, forKey: "nickname")
@@ -246,40 +251,106 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    func setMicTest(_ enabled: Bool) async {
-        micTestWanted = enabled
-        guard ready, !micTestChanging else { return }
-        if !enabled && !snapshot.testingMic { return }
-        micTestChanging = true
-        defer { micTestChanging = false }
+    private func readMicTest() async throws -> MicTestReading {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(MicTestReading.self, from: await CoreBridge.call(["op":"mic_test_status"]))
+    }
 
-        if enabled {
-            permission = AVAudioApplication.shared.recordPermission == .granted
-            if AVAudioApplication.shared.recordPermission == .undetermined {
-                permission = await AVAudioApplication.requestRecordPermission()
-            }
-            guard micTestWanted else { return }
-            guard permission else {
-                error = "请在系统设置中允许 FlSpeak 使用麦克风"
+    func pollMicTest() async {
+        let generation = micTestGeneration
+        while micTestRunning && !Task.isCancelled && isForeground {
+            do {
+                let reading = try await readMicTest()
+                guard generation == micTestGeneration, !Task.isCancelled else { return }
+                if micTestChanging {
+                    try await Task.sleep(for: .milliseconds(120))
+                    continue
+                }
+                micTestReading = reading
+                micTestRunning = reading.testing
+                if !reading.testing { return }
+                try await Task.sleep(for: .milliseconds(120))
+            } catch {
+                if !Task.isCancelled && generation == micTestGeneration {
+                    micTestError = error.localizedDescription
+                }
                 return
             }
-            if !snapshot.active {
-                do { try activateAudio() }
-                catch { self.error = error.localizedDescription; return }
-            }
-            guard await perform(["op":"permission", "enabled":true], exclusive: false) else {
-                if !snapshot.active { deactivateAudio() }
-                return
-            }
-            if micTestWanted, await perform(["op":"mic_test", "enabled":true], exclusive: false) {
-                if micTestWanted { return }
-                // A tab switch or backgrounding may have requested stop during startup.
-                await perform(["op":"mic_test", "enabled":false], exclusive: false)
-            }
-        } else {
-            guard await perform(["op":"mic_test", "enabled":false], exclusive: false) else { return }
         }
-        if !snapshot.active { deactivateAudio() }
+    }
+
+    func setMicTest(_ enabled: Bool) async {
+        // A stop request during permission/engine startup is honored before returning.
+        micTestWanted = enabled
+        guard ready else { micTestError = "语音引擎尚未就绪，请稍后重试"; return }
+        guard !micTestChanging else { return }
+        if enabled && snapshot.active && !snapshot.connected {
+            micTestError = "正在连接服务器，请在连接完成或取消后测试"
+            return
+        }
+        if !enabled && !micTestRunning && !snapshot.testingMic { return }
+        micTestChanging = true
+        micTestGeneration += 1
+        micTestError = nil
+        defer {
+            micTestChanging = false
+            if enabled && !micTestWanted && micTestRunning {
+                Task { await setMicTest(false) }
+            }
+        }
+        var activatedOffline = false
+        do {
+            if enabled {
+                permission = AVAudioApplication.shared.recordPermission == .granted
+                if AVAudioApplication.shared.recordPermission == .undetermined {
+                    permission = await AVAudioApplication.requestRecordPermission()
+                }
+                guard micTestWanted else { return }
+                guard permission else {
+                    micTestError = "麦克风权限未授权，请在系统设置中允许 FlSpeak 使用麦克风。"
+                    return
+                }
+                if !snapshot.active {
+                    try activateAudio()
+                    activatedOffline = true
+                }
+                // The permission dialog can temporarily move the scene out of active.
+                _ = try await CoreBridge.call(["op":"power", "background":false])
+                _ = try await CoreBridge.call(["op":"permission", "enabled":true])
+                guard micTestWanted else {
+                    if activatedOffline { deactivateAudio() }
+                    return
+                }
+            }
+            revision += 1
+            _ = try await CoreBridge.call(["op":"mic_test", "enabled":enabled])
+            if enabled && !micTestWanted {
+                _ = try await CoreBridge.call(["op":"mic_test", "enabled":false])
+            }
+            let reading = try await readMicTest()
+            micTestReading = reading
+            micTestRunning = reading.testing
+            if enabled && micTestWanted && !reading.testing {
+                micTestError = "音频引擎未进入测试状态，请重试。"
+            }
+            if !micTestRunning && !snapshot.active { deactivateAudio() }
+            revision += 1
+            await refresh()
+        } catch {
+            micTestError = error.localizedDescription
+            // A failed start must not leave the local loopback or audio session running.
+            if enabled {
+                _ = try? await CoreBridge.call(["op":"mic_test", "enabled":false])
+            }
+            if let reading = try? await readMicTest() {
+                micTestReading = reading
+                micTestRunning = reading.testing
+            }
+            if !micTestRunning && !snapshot.active { deactivateAudio() }
+            revision += 1
+            await refresh()
+        }
     }
 
     func requestMic() async {

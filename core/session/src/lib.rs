@@ -1407,6 +1407,20 @@ impl SessionHandle {
         )
     }
 
+    /// Read the latest normalized microphone meter without creating a subscription.
+    /// Reject readings from a different connection or inactive meter.
+    pub fn microphone_level(&self, epoch: u64) -> f32 {
+        let reading = *self.levels.borrow();
+        if epoch != 0
+            && reading.connection_epoch == epoch
+            && self.levels_active.load(std::sync::atomic::Ordering::Acquire)
+        {
+            reading.mic.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     /// 仅订阅会话事件广播（不含 50 Hz 电平合并），供无头托盘镜像等轻量监听使用。
     pub fn subscribe_events(&self) -> broadcast::Receiver<SessionEvent> {
         self.events.subscribe()

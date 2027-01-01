@@ -205,12 +205,47 @@ struct SettingsView: View {
                     Toggle("AI 降噪", isOn: Binding(get: { store.snapshot.noise }, set: { value in
                         Task { await store.perform(["op":"noise","enabled":value]) }
                     })).disabled(!store.ready || store.busy)
-                    Button {
-                        Task { await store.setMicTest(!store.snapshot.testingMic) }
-                    } label: {
-                        Label(store.snapshot.testingMic ? "停止麦克风测试" : "开始麦克风测试", systemImage: store.snapshot.testingMic ? "stop.circle" : "mic.badge.plus")
-                    }.disabled(!store.ready || store.busy || store.micTestChanging || (store.snapshot.active && !store.snapshot.connected))
-                    if store.snapshot.testingMic { Text("本地回环试听，测试期间不会向服务器发送语音。建议使用耳机。").font(.caption).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Label("麦克风测试", systemImage: "mic.badge.plus")
+                            Spacer()
+                            if store.micTestChanging {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button(store.micTestRunning ? "停止" : "开始测试") {
+                                    Task { await store.setMicTest(!store.micTestRunning) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.regular)
+                                .accessibilityIdentifier("microphone-test-toggle")
+                            }
+                        }
+                        if store.micTestRunning {
+                            ProgressView(value: store.micTestReading.level, total: 1)
+                                .tint(.green)
+                                .accessibilityLabel("麦克风实时电平")
+                                .accessibilityValue("\(Int(store.micTestReading.level * 100))%")
+                            HStack {
+                                Label(store.micTestReading.inputReady ? "麦克风就绪" : "等待麦克风", systemImage: store.micTestReading.inputReady ? "checkmark.circle.fill" : "clock")
+                                Spacer()
+                                Label(store.micTestReading.outputReady ? "回放就绪" : "等待回放", systemImage: store.micTestReading.outputReady ? "checkmark.circle.fill" : "clock")
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            if let message = store.micTestReading.message {
+                                Text("音频设备：\(message)").font(.caption).foregroundStyle(.orange)
+                            }
+                        }
+                        if let message = store.micTestError {
+                            Text(message).font(.caption).foregroundStyle(.red)
+                        }
+                        Text("本地回环试听，不会向服务器发送语音。建议使用耳机。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                    .task(id: store.micTestRunning && store.isForeground) {
+                        if store.micTestRunning && store.isForeground { await store.pollMicTest() }
+                    }
                     VStack(alignment: .leading) {
                         HStack {
                             Text("麦克风增益")
@@ -220,7 +255,7 @@ struct SettingsView: View {
                         Slider(value: $gain, in: -20...20, step: 1, onEditingChanged: { editing in
                             if !editing { Task { await store.perform(["op":"gain","db":Int(gain)]) } }
                         })
-                    }.disabled(!store.snapshot.connected && !store.snapshot.testingMic)
+                    }.disabled(!store.ready || store.micTestChanging)
                     HStack {
                         Text("输出设备")
                         Spacer()
@@ -253,15 +288,23 @@ struct SettingsView: View {
                         Spacer()
                         Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—").foregroundStyle(.secondary)
                     }
+                    LabeledContent("构建编号", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
+                    LabeledContent("构建类型", value: "完整版")
+                    #if FLS_NATIVE_WEBRTC
+                    LabeledContent("广播扩展", value: ScreenPublisher.hasBroadcastExtension ? "已安装" : "未安装")
+                    LabeledContent("屏幕共享权限", value: store.publisher.canBroadcast ? "可用" : "需签名与 App Group")
+                    #endif
+                    HStack {
+                        Text("语音引擎")
+                        Spacer()
+                        Text(store.ready ? "已就绪" : "未就绪").foregroundStyle(.secondary)
+                    }
                     if let url = URL(string: "https://github.com/xxz3312/FlSpeak-ios") { Link("FlSpeak iOS 源代码", destination: url) }
                     if let url = URL(string: "https://github.com/Dr1mH4X/FlSpeak") { Link("上游项目 · AGPL-3.0", destination: url) }
                     Text("非官方 TeamSpeak 社区客户端").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("设置")
                 .onAppear { gain = Double(store.snapshot.gain) }
-                .onDisappear {
-                    Task { await store.setMicTest(false) }
-                }
                 .onChange(of: store.snapshot.gain) { _, value in gain = Double(value) }
         }
     }
@@ -300,10 +343,8 @@ struct IdentitySettingsView: View {
                         if identity.id == store.snapshot.activeIdentityId {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint).accessibilityLabel("当前身份")
                         }
-                    }
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        Button("设为当前身份", systemImage: "checkmark.circle") {
+                        Menu {
+                            Button("设为当前身份", systemImage: "checkmark.circle") {
                             Task { await store.perform(["op":"identity_activate", "id":identity.id]) }
                         }.disabled(identity.corrupted || identity.id == store.snapshot.activeIdentityId || store.snapshot.active || store.snapshot.identitiesLocked)
                         Button("导出身份", systemImage: "square.and.arrow.up") { exporting = identity }
@@ -312,10 +353,15 @@ struct IdentitySettingsView: View {
                             .disabled(store.snapshot.active || store.snapshot.identitiesLocked)
                         Button("删除", systemImage: "trash", role: .destructive) { removing = identity }
                             .disabled(store.snapshot.active || store.snapshot.identities.count <= 1 || store.snapshot.identitiesLocked)
+                        } label: {
+                            Image(systemName: "ellipsis.circle").font(.title3)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .accessibilityLabel("身份操作")
+                        }.buttonStyle(.borderless)
                     }
                 }
             } footer: {
-                Text("长按身份可设为当前身份、重命名或删除。连接服务器时也可指定身份。")
+                Text("点击身份右侧菜单可切换、导出、重命名或删除。连接服务器时也可指定身份。")
             }
             Button("导入 TeamSpeak 3 身份", systemImage: "square.and.arrow.down") { importing = true }
                 .disabled(store.snapshot.active || store.snapshot.identitiesLocked || store.busy || !store.ready)

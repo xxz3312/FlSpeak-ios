@@ -34,6 +34,9 @@ struct RootView: View {
             Tab("设置", systemImage: "gearshape", value: SessionStore.Tab.settings) { SettingsView() }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .onChange(of: store.tab) { old, next in
+            if old == .settings && next != .settings { Task { await store.setMicTest(false) } }
+        }
         .overlay {
             if !store.ready {
                 ZStack {

@@ -26,7 +26,7 @@ struct ScreenPublisherControls: View {
             Button("共享 iPhone 屏幕", systemImage: "rectangle.on.rectangle") {
                 publisher.prepare(epoch: epoch, channel: channel)
             }
-            .disabled(!publisher.canBroadcast || channel == 0)
+            .disabled(channel == 0)
             if !publisher.canBroadcast {
                 Text("需安装并签名广播扩展，且 App 与扩展使用相同的 App Group。")
                     .font(.caption).foregroundStyle(.secondary)

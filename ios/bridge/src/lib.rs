@@ -96,6 +96,7 @@ enum Command {
     ChannelDescription { channel_id: u64 },
     PrivilegeKey { token: String },
     MicTest { enabled: bool },
+    MicTestStatus,
     PublishStart { token: String, epoch: u64, channel_id: u64, name: String, bitrate: u32, viewer_limit: u32 },
     PublishPoll { token: String },
     PublishRespond { token: String, viewer: i32, accept: bool, sdp: String },
@@ -311,6 +312,19 @@ fn run(command: Command) -> Result<Value, String> {
             Command::ChannelDescription { channel_id } => { return Ok(json!(call!(h.channel_description(channel_id)))); }
             Command::PrivilegeKey { token } => { call!(h.use_privilege_key(token)); }
             Command::MicTest { enabled } => { call!(h.set_mic_test(enabled, None)); }
+            Command::MicTestStatus => {
+                let s = call!(h.hydrate());
+                let epoch = if matches!(s.state, SessionState::Connected { .. }) {
+                    s.connection_epoch
+                } else { u64::MAX };
+                return Ok(json!({
+                    "testing": s.voice.testing_mic,
+                    "input_ready": s.voice.input_ready,
+                    "output_ready": s.voice.output_ready,
+                    "message": s.voice.message,
+                    "level": if s.voice.testing_mic { h.microphone_level(epoch) } else { 0.0 }
+                }));
+            }
             Command::ChannelManage { action, channel_id, parent_id, name, description, permanent, epoch } => {
                 call!(h.manage_channel(action,channel_id,parent_id,name,description,permanent,epoch));
             }

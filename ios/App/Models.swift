@@ -81,6 +81,14 @@ struct ScreenStream: Decodable, Identifiable, Equatable {
     let name: String
     let hasAudio: Bool
 }
+struct MicTestReading: Decodable, Equatable {
+    var testing = false
+    var inputReady = false
+    var outputReady = false
+    var message: String?
+    var level = 0.0
+}
+
 struct Snapshot: Decodable, Equatable {
     var state = "disconnected"
     var clientId: Int32 = 0

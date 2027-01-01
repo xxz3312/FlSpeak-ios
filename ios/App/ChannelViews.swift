@@ -47,7 +47,7 @@ struct ChannelsView: View {
                                     }.font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text("\(store.snapshot.clients.count) 人").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                Text("\(store.snapshot.clients.filter { $0.channelId == store.snapshot.channelId }.count) 人").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                             }.padding(.vertical, 8)
                                 .contentShape(Rectangle())
                                 .onTapGesture { showNetwork = true }
@@ -55,14 +55,18 @@ struct ChannelsView: View {
                                 .accessibilityHint("查看网络质量")
                         }
                         #if FLS_NATIVE_WEBRTC
-                        if store.snapshot.screenShareSupported {
-                            Section {
+                        Section("屏幕共享") {
+                            if store.snapshot.screenShareSupported {
                                 ScreenPublisherControls(publisher: store.publisher, epoch: store.snapshot.connectionEpoch, channel: store.snapshot.channelId)
+                            } else {
+                                Button("共享 iPhone 屏幕", systemImage: "rectangle.on.rectangle") {
+                                    store.error = "当前服务器不支持 FlSpeak 屏幕共享协议。"
+                                }
                             }
                         }
                         #endif
                         if !store.snapshot.streams.isEmpty {
-                            Section("屏幕共享") {
+                            Section("正在共享") {
                                 ForEach(store.snapshot.streams) { stream in
                                     Button {
                                         selectedStream = stream
@@ -234,13 +238,19 @@ struct ChannelsView: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(store.busy)
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .contextMenu {
+            Menu {
                     Button("频道详情", systemImage: "info.circle") { detailsChannel = row.channel }
                     Button("频道文件", systemImage: "folder") { filesChannel = row.channel }
                     Button("创建子频道", systemImage: "plus.rectangle.on.folder") { channelEditor = .init(action: .create, channel: nil, parent: row.id, epoch: store.snapshot.connectionEpoch) }
                     Button("编辑频道", systemImage: "pencil") { channelEditor = .init(action: .edit, channel: row.channel, parent: row.channel.parentId, epoch: store.snapshot.connectionEpoch) }
                     Button("删除频道", systemImage: "trash", role: .destructive) { channelEditor = .init(action: .delete, channel: row.channel, parent: row.channel.parentId, epoch: store.snapshot.connectionEpoch) }
-                }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.body)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("频道操作：\(row.channel.name)")
+            }.buttonStyle(.borderless)
         }.padding(.leading, CGFloat(row.depth) * 20)
     }
 }
