@@ -1,6 +1,20 @@
 name: iOS Linux (experimental)
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+    secrets:
+      IOS_XTOOL_SDK_URL:
+        required: false
+      IOS_XTOOL_SDK_SHA256:
+        required: false
+      IOS_XCODE_XIP_URL:
+        required: false
+      IOS_XCODE_XIP_SHA256:
+        required: false
   push:
     branches: [main, ios/swiftui]
     paths:
@@ -12,7 +26,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-linux-${{ github.ref }}
+  group: ios-linux-${{ inputs.source_ref || github.ref }}
   cancel-in-progress: true
 jobs:
   preflight:
@@ -20,6 +34,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
       - name: Validate Swift sources and package
         run: |
           bash -n ios/build-linux.sh
@@ -35,6 +52,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
       - name: Check authorized SDK input (slim preferred)
         env:
           XTOOL_SDK_URL: ${{ secrets.IOS_XTOOL_SDK_URL }}
@@ -96,7 +115,7 @@ jobs:
         run: bash ios/build-linux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: FlSpeak-iOS-Linux-unsigned
-          path: ios/build/FlSpeak-iOS-Linux-unsigned.ipa
+          name: FlSpeak-iOS-unsigned
+          path: ios/build/FlSpeak-iOS-v*-unsigned.ipa
           if-no-files-found: error
 

@@ -109,7 +109,14 @@ with open(sys.argv[4], "rb") as f:
 with open(sys.argv[3], "wb") as f:
     plistlib.dump(info, f)
 PY
-ipa="$build/FlSpeak-iOS-Linux-unsigned.ipa"
+version="$(python3 - "$app/Info.plist" <<'PY'
+import plistlib, re, sys
+version = plistlib.load(open(sys.argv[1], "rb"))["CFBundleShortVersionString"]
+assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), version
+print(version)
+PY
+)"
+ipa="$build/FlSpeak-iOS-v${version}-unsigned.ipa"
 rm -f "$ipa"
 (cd "$build/linux-package" && zip -q -r "$ipa" Payload)
 unzip -t "$ipa"

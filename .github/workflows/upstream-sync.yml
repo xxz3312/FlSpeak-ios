@@ -1,0 +1,62 @@
+name: Sync upstream and build iOS
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '25 3 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: upstream-ios-sync
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'xxz3312/FlSpeak-ios' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.merge.outputs.changed }}
+      source_ref: ${{ steps.merge.outputs.source_ref }}
+      candidate_branch: ${{ steps.merge.outputs.candidate_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Merge upstream without overwriting fork-specific files
+        id: merge
+        run: bash ios/sync-upstream.sh
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ios-linux.yml
+    with:
+      source_ref: ${{ needs.prepare.outputs.source_ref }}
+    secrets:
+      IOS_XTOOL_SDK_URL: ${{ secrets.IOS_XTOOL_SDK_URL }}
+      IOS_XTOOL_SDK_SHA256: ${{ secrets.IOS_XTOOL_SDK_SHA256 }}
+      IOS_XCODE_XIP_URL: ${{ secrets.IOS_XCODE_XIP_URL }}
+      IOS_XCODE_XIP_SHA256: ${{ secrets.IOS_XCODE_XIP_SHA256 }}
+  promote:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.changed == 'true' && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          fetch-depth: 0
+      - name: Fast-forward only the verified main branch
+        env:
+          CANDIDATE_BRANCH: ${{ needs.prepare.outputs.candidate_branch }}
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor origin/main HEAD
+          git push origin HEAD:refs/heads/main
+          git push origin --delete "$CANDIDATE_BRANCH"
+          echo "Verified upstream merge promoted to main." >> "$GITHUB_STEP_SUMMARY"

@@ -48,7 +48,7 @@ _上游 FlSpeak 界面预览（非 iOS 实机截图）_
 
 | 平台 | 下载 |
 | :--- | :--- |
-| **iOS / iPadOS 26.0+ (ARM64)** | [下载 IPA](https://github.com/xxz3312/FlSpeak-ios/releases/latest/download/FlSpeak-iOS-Linux-unsigned.ipa) |
+| **iOS / iPadOS 26.0+ (ARM64)** | [下载 IPA](https://github.com/xxz3312/FlSpeak-ios/releases/latest) |
 
 **本项目仅提供未签名 IPA，不提供签名、签名证书或签名服务。请自行签名后安装。**
 

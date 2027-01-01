@@ -48,7 +48,7 @@ Powered by [tsclient-rs](https://github.com/Dr1mH4X/tsclient-rs) · Native [Swif
 
 | Platform | Download |
 | :--- | :--- |
-| **iOS / iPadOS 26.0+ (ARM64)** | [Download IPA](https://github.com/xxz3312/FlSpeak-ios/releases/latest/download/FlSpeak-iOS-Linux-unsigned.ipa) |
+| **iOS / iPadOS 26.0+ (ARM64)** | [Download IPA](https://github.com/xxz3312/FlSpeak-ios/releases/latest) |
 
 **Only unsigned IPAs are provided. No signing, signing certificates or signing services are offered. Sign the IPA yourself before installing.**
 
@@ -68,6 +68,7 @@ The iOS client is still in development. Screen sharing, channel file transfers, 
 
 - **Linux / WSL (experimental)**: Swift 6.4 + xtool + Rust and your own authorized slim iOS SDK. [Build guide](ios/LINUX.md)
 - **macOS**: Xcode + Rust + XcodeGen. [iOS build and architecture](ios/README.md)
+- **Upstream sync**: [Daily integration and Linux build](.github/workflows/upstream-sync.yml). Main advances only after a successful candidate build.
 - **AI noise suppression**: [Core ML implementation](ios/COREML.md)
 
 ## Contributing

@@ -146,7 +146,7 @@ fn run(command: Command) -> Result<Value, String> {
                 let (state, client_id, channel_id) = match s.state {
                     SessionState::Disconnected => ("disconnected", 0, 0),
                     SessionState::Connecting => ("connecting", 0, 0),
-                    SessionState::Connected { client_id, channel_id } => ("connected", client_id, channel_id),
+                    SessionState::Connected { client_id, channel_id, .. } => ("connected", client_id, channel_id),
                     SessionState::Reconnecting { .. } => ("reconnecting", 0, 0),
                 };
                 let servers: Vec<_> = s.servers.iter().map(|x| json!({
