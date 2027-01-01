@@ -1,6 +1,6 @@
 # Linux iOS cross-compilation (experimental)
 
-This route is independent of Xcode/macOS runners. The existing Xcode project is unchanged. It uses SwiftPM and xtool 1.27.0 with Swift 6.4, Rust's arm64 iOS target, and an iPhoneOS SDK extracted from your authorized Xcode 27.1 download. SwiftUI and iOS frameworks are proprietary and not included in this repository.
+This route is independent of Xcode/macOS runners. The Xcode project and the SwiftPM build both use the same SwiftUI app. It uses SwiftPM and xtool 1.27.0 with Swift 6.4, Rust's arm64 iOS target, and an iPhoneOS SDK extracted from your authorized Xcode 27.1 download. SwiftUI and iOS frameworks are proprietary and not included in this repository.
 
 ## Recommended: prebuilt slim xtool SDK
 
@@ -45,4 +45,4 @@ The output is `ios/build/FlSpeak-iOS-v<version>-unsigned.ipa`. It is not develop
 
 ## Screen publishing
 
-All builds include the experimental ReplayKit extension and native WebRTC. See [screen sharing and signing](SCREEN_SHARE.md) for App Group provisioning requirements. No receive-only package is produced.
+All builds include native WebRTC and the experimental ScreenCaptureKit publisher for iOS 27+. No broadcast extension or App Group is needed. iOS 26 retains viewing and other existing functions. The package check verifies weak linking and absence of embedded app extensions. See [screen sharing and signing](SCREEN_SHARE.md). No separate receive-only package is produced.

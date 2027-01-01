@@ -291,8 +291,7 @@ struct SettingsView: View {
                     LabeledContent("构建编号", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
                     LabeledContent("构建类型", value: "完整版")
                     #if FLS_NATIVE_WEBRTC
-                    LabeledContent("广播扩展", value: ScreenPublisher.hasBroadcastExtension ? "已安装" : "未安装")
-                    LabeledContent("屏幕共享权限", value: store.publisher.canBroadcast ? "可用" : "需签名与 App Group")
+                    LabeledContent("主动屏幕共享", value: store.publisher.canBroadcast ? "系统原生采集" : "需要 iOS 27")
                     #endif
                     HStack {
                         Text("语音引擎")

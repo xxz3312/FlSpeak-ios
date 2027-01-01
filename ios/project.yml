@@ -8,7 +8,7 @@ settings:
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "26.0"
     MARKETING_VERSION: "0.2.37"
-    CURRENT_PROJECT_VERSION: "2"
+    CURRENT_PROJECT_VERSION: "3"
 targets:
   FlSpeak:
     type: application
@@ -21,7 +21,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: top.zzyzen.flspeak
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) FLS_NATIVE_WEBRTC"
-        CODE_SIGN_ENTITLEMENTS: Broadcast/AppGroup.entitlements
         INFOPLIST_FILE: App/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -44,6 +43,10 @@ targets:
           - AVFoundation
           - "-framework"
           - CoreML
+          - "-weak_framework"
+          - ScreenCaptureKit
+          - "-framework"
+          - CoreMedia
     postBuildScripts:
       - name: Bundle streaming DF3 graph
         script: |
@@ -59,25 +62,6 @@ targets:
         embed: false
       - framework: build/WebRTC.xcframework
         embed: true
-      - target: FlSpeakBroadcast
-        embed: true
-  FlSpeakBroadcast:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: Broadcast
-        excludes:
-          - Info.plist
-          - AppGroup.entitlements
-          - main.swift
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: top.zzyzen.flspeak.broadcast
-        INFOPLIST_FILE: Broadcast/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Broadcast/AppGroup.entitlements
-        APPLICATION_EXTENSION_API_ONLY: YES
-        SKIP_INSTALL: YES
-        TARGETED_DEVICE_FAMILY: "1,2"
 schemes:
   FlSpeak:
     build:

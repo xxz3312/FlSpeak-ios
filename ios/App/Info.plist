@@ -13,7 +13,8 @@
 <key>LSRequiresIPhoneOS</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>FlSpeak 需要麦克风来在语音频道中发言。</string>
 <key>NSLocalNetworkUsageDescription</key><string>允许连接局域网内的 TeamSpeak 服务器。</string>
-<key>UIBackgroundModes</key><array><string>audio</string></array>
+<key>NSScreenCaptureUsageDescription</key><string>FlSpeak 需要在你授权后共享屏幕画面给语音频道成员。</string>
+<key>UIBackgroundModes</key><array><string>audio</string><string>screen-capture</string></array>
 <key>UILaunchScreen</key><dict/>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>

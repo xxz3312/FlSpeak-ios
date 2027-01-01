@@ -1,6 +1,5 @@
 #if FLS_NATIVE_WEBRTC
 import SwiftUI
-import ReplayKit
 
 struct ScreenPublisherControls: View {
     @ObservedObject var publisher: ScreenPublisher
@@ -17,9 +16,9 @@ struct ScreenPublisherControls: View {
             Button("停止共享", systemImage: "stop.circle", role: .destructive) { publisher.stop() }
         } else if publisher.preparing {
             HStack {
-                Text("开始系统广播")
+                ProgressView()
+                Text("等待系统授权或服务器确认")
                 Spacer()
-                BroadcastPicker().frame(width: 48, height: 48)
             }
             Button("取消", role: .cancel) { publisher.stop() }
         } else {
@@ -28,7 +27,7 @@ struct ScreenPublisherControls: View {
             }
             .disabled(channel == 0)
             if !publisher.canBroadcast {
-                Text("需安装并签名广播扩展，且 App 与扩展使用相同的 App Group。")
+                Text("主动共享需要 iOS 27 或更高版本；观看共享不受影响。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -36,14 +35,4 @@ struct ScreenPublisherControls: View {
     }
 }
 
-private struct BroadcastPicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let view = RPSystemBroadcastPickerView(frame: .zero)
-        let extensionURL = Bundle.main.builtInPlugInsURL?.appendingPathComponent("FlSpeakBroadcast.appex")
-        view.preferredExtension = extensionURL.flatMap { Bundle(url: $0)?.bundleIdentifier }
-        view.showsMicrophoneButton = false
-        return view
-    }
-    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {}
-}
 #endif

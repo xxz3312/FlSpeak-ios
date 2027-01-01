@@ -64,14 +64,14 @@ See [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases) for relea
 - Shared upstream Rust protocol and audio core, with no Flutter / Dart runtime.
 
 - Channel file browsing, upload/download, directory creation, rename and deletion; permission-aware member group management and kicking; TS3 INI identity import/export; channel creation, name/description editing and non-forced deletion; Markdown chat with headings, quotes, code blocks, lists, tables, collapsible details, spoilers, inline formatting and channel images.
-- Experimental TS6 screen-share viewer using system WebKit WebRTC; all builds include native WebRTC and a ReplayKit system broadcast extension for publishing (video only; requires App Group signing). [Screen sharing guide](ios/SCREEN_SHARE.md). Microphone testing also works while disconnected.
+- Experimental TS6 screen-share viewer using system WebKit WebRTC; all builds include native WebRTC for publishing using ScreenCaptureKit on iOS 27+ (video only; no broadcast extension or App Group required). [Screen sharing guide](ios/SCREEN_SHARE.md). Microphone testing also works while disconnected.
 
 The iOS client is still in development. Official myTeamSpeak attachment transfer and advanced rich media such as math and Mermaid remain unsupported. iOS screen publishing is experimental and has not yet been compiled or tested on a device. Channel image sending uses the current channel's server file area; external images require explicit confirmation. The new channel management, identity export and image features, as well as file transfer and screen viewing, require compilation and real-device interoperability testing. New icon appearance behavior still requires device testing.
 
 ### Build
 
 - **Linux / WSL (experimental)**: Swift 6.4 + xtool + Rust and your own authorized slim iOS SDK. [Build guide](ios/LINUX.md)
-- **macOS**: Xcode + Rust + XcodeGen. [iOS build and architecture](ios/README.md)
+- **macOS**: Xcode 27+ + Rust + XcodeGen. [iOS build and architecture](ios/README.md)
 - **Upstream sync**: [Daily integration and Linux build](.github/workflows/upstream-sync.yml). Main advances only after a successful candidate build.
 - **AI noise suppression**: [Core ML implementation](ios/COREML.md)
 

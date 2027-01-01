@@ -7,29 +7,21 @@ let coreDirectory = URL(fileURLWithPath: #filePath)
     .appendingPathComponent("build/linux-target/aarch64-apple-ios/release")
     .path
 
-// Every build includes the native publisher and ReplayKit extension.
+// Every build includes the native publisher (ScreenCaptureKit on iOS 27).
 let frameworkDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .appendingPathComponent("build/webrtc-device").path
 let nativeSwift: [SwiftSetting] = [.define("FLS_NATIVE_WEBRTC"), .unsafeFlags(["-F", frameworkDir])]
 let nativeLink: [LinkerSetting] = [
     .unsafeFlags(["-F", frameworkDir, "-Xlinker", "-rpath", "-Xlinker", "@executable_path/Frameworks"]),
     .linkedFramework("WebRTC"), .linkedFramework("CoreImage"), .linkedFramework("CoreVideo"),
-    .linkedFramework("ReplayKit")
-]
-let extraProducts: [Product] = [.executable(name: "FlSpeakBroadcast", targets: ["FlSpeakBroadcast"])]
-let extraTargets: [Target] = [
-    .executableTarget(name: "FlSpeakBroadcast", path: "Broadcast",
-        exclude: ["Info.plist", "AppGroup.entitlements"],
-        swiftSettings: [.unsafeFlags(["-application-extension"])],
-        linkerSettings: [.linkedFramework("Foundation"), .linkedFramework("ReplayKit"), .linkedFramework("UIKit"),
-            .linkedFramework("CoreImage"), .linkedFramework("ImageIO"),
-            .unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])])
+    .linkedFramework("CoreMedia"),
+    .unsafeFlags(["-Xlinker", "-weak_framework", "-Xlinker", "ScreenCaptureKit"])
 ]
 
 let package = Package(
     name: "FlSpeak",
     platforms: [.iOS("26.0")],
-    products: [.executable(name: "FlSpeak", targets: ["FlSpeak"])] + extraProducts,
+    products: [.executable(name: "FlSpeak", targets: ["FlSpeak"])],
     targets: [
         .systemLibrary(name: "FlSpeakCore", path: "bridge/include"),
         .executableTarget(
@@ -54,7 +46,7 @@ let package = Package(
                 .linkedFramework("WebKit"),
             ] + nativeLink
         ),
-    ] + extraTargets,
+    ],
     swiftLanguageModes: [.v5]
 )
 

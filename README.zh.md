@@ -64,14 +64,14 @@ _上游 FlSpeak 界面预览（非 iOS 实机截图）_
 - 共享上游 Rust 协议和音频核心，无需 Flutter / Dart 运行时。
 
 - 频道文件浏览、上传下载、新建目录、重命名及删除，按权限管理成员组和移出成员，TS3 INI 身份导入导出，频道创建、名称及描述编辑、非强制删除，以及 Markdown 聊天（标题、引用、代码块、列表、表格、折叠详情、剧透、内联格式与频道图片）。
-- 实验性 TS6 屏幕共享观看功能，使用系统 WebKit WebRTC；所有构建均包含原生 WebRTC 与 ReplayKit 广播扩展，可主动共享系统屏幕（纯视频，需 App Group 自签授权）。[屏幕共享说明](ios/SCREEN_SHARE.md)；麦克风测试支持离线回环。
+- 实验性 TS6 屏幕共享观看功能，使用系统 WebKit WebRTC；所有构建均包含原生 WebRTC，iOS 27 起可通过 ScreenCaptureKit 主动共享系统屏幕（纯视频，无需广播扩展或 App Group）。[屏幕共享说明](ios/SCREEN_SHARE.md)；麦克风测试支持离线回环。
 
 当前仍处于开发阶段，myTeamSpeak 官方附件传输、数学公式及 Mermaid 等高级富媒体渲染仍未实现。主动共享目前为实验实现，尚未完成编译与真机联调。频道图片使用当前服务器频道文件区，外部图片需手动确认加载。新增频道管理、身份导出、聊天图片，以及既有共享观看等功能仍需编译和实机验证。
 
 ### 编译
 
 - **Linux / WSL（实验性）**：Swift 6.4 + xtool + Rust，使用自行合法获取的精简 iOS SDK。[编译说明](ios/LINUX.md)
-- **macOS**：Xcode + Rust + XcodeGen。[iOS 构建与架构说明](ios/README.md)
+- **macOS**：Xcode 27+ + Rust + XcodeGen。[iOS 构建与架构说明](ios/README.md)
 - **AI 降噪**：[Core ML 技术说明](ios/COREML.md)
 
 ## 参与贡献

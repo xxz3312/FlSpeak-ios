@@ -28,12 +28,12 @@ jobs:
           lfs: true
       - name: Xcode and Rust
         run: |
-          # macOS 15 also has Xcode 26 installed, but may default to Xcode 16.
+          # ScreenCaptureKit for iPhone requires the iOS 27 SDK.
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
-          if [[ "${sdk%%.*}" -lt 26 ]]; then
-            candidate="$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -n 1)"
+          if [[ "${sdk%%.*}" -lt 27 ]]; then
+            candidate="$(find /Applications -maxdepth 1 -name 'Xcode_27*.app' | sort -V | tail -n 1)"
             if [[ -z "$candidate" ]]; then
-              echo "::error::Xcode 26 or newer is required"; exit 1
+              echo "::error::Xcode 27 or newer is required"; exit 1
             fi
             sudo xcode-select -s "$candidate/Contents/Developer"
           fi
@@ -67,7 +67,7 @@ jobs:
           cp -R ios/build/DerivedData/Build/Products/Release-iphoneos/FlSpeak.app ios/build/Payload/
           bash ios/strip-app.sh ios/build/Payload/FlSpeak.app/FlSpeak
           test -s ios/build/Payload/FlSpeak.app/Frameworks/WebRTC.framework/WebRTC
-          test -s ios/build/Payload/FlSpeak.app/PlugIns/FlSpeakBroadcast.appex/FlSpeakBroadcast
+          python3 ios/check-capture-package.py ios/build/Payload/FlSpeak.app
           cd ios/build
           version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/FlSpeak.app/Info.plist)"
           ditto -c -k --keepParent Payload "FlSpeak-iOS-v${version}-unsigned.ipa"

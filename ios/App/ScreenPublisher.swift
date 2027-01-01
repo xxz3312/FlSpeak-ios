@@ -1,8 +1,8 @@
 #if FLS_NATIVE_WEBRTC
 import SwiftUI
-import ReplayKit
+@preconcurrency import ScreenCaptureKit
 import WebRTC
-import CoreImage
+import CoreMedia
 import CoreVideo
 
 @MainActor
@@ -18,19 +18,13 @@ final class ScreenPublisher: ObservableObject {
     private let source = ScreenPublisher.factory.videoSource()
     private lazy var capturer = RTCVideoCapturer(delegate: source)
     private lazy var track = Self.factory.videoTrack(with: source, trackId: "screen")
-    private let context = CIContext(options: [.cacheIntermediates: false])
     private var peers: [Int32: PublisherPeer] = [:]
     private var runner: Task<Void, Never>?
-    private var lastFrame: Date?
     private var scope: (UInt64, UInt64)?
 
-    static let group = "group.top.zzyzen.flspeak.screen"
-    static var hasBroadcastExtension: Bool {
-        let extensionURL = Bundle.main.builtInPlugInsURL?.appendingPathComponent("FlSpeakBroadcast.appex")
-        return extensionURL.map { FileManager.default.fileExists(atPath: $0.path) } == true
-    }
     var canBroadcast: Bool {
-        Self.hasBroadcastExtension && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group) != nil
+        if #available(iOS 27.0, *) { return true }
+        return false
     }
 
     private struct Signal: Decodable {
@@ -44,20 +38,19 @@ final class ScreenPublisher: ObservableObject {
     func prepare(epoch: UInt64, channel: UInt64) {
         guard !active, !preparing else { return }
         failure = nil
-        guard let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group),
-              Self.hasBroadcastExtension else {
-            failure = "屏幕共享扩展或 App Group 未正确签名"
+        guard #available(iOS 27.0, *) else {
+            failure = "主动屏幕共享需要 iOS 27 或更高版本；仍可观看其他人的共享。"
             return
         }
         let id = UUID().uuidString
-        do {
-            let dir = root.appendingPathComponent("FlSpeakBroadcast", isDirectory: true)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try Data(id.utf8).write(to: dir.appendingPathComponent("request"), options: .atomic)
-            scope = (epoch, channel)
-            preparing = true
-            runner = Task { [weak self] in await self?.run(id: id, epoch: epoch, channel: channel, dir: dir) }
-        } catch { failure = error.localizedDescription }
+        let capture = ScreenCaptureSource()
+        scope = (epoch, channel)
+        preparing = true
+        capture.present()
+        runner = Task { [weak self] in
+            if let self { await self.run(id: id, epoch: epoch, channel: channel, capture: capture) }
+            else { await capture.stop() }
+        }
     }
 
     func validate(epoch: UInt64, channel: UInt64, connected: Bool) {
@@ -75,38 +68,26 @@ final class ScreenPublisher: ObservableObject {
         return try await CoreBridge.call(cmd)
     }
 
-    private func run(id: String, epoch: UInt64, channel: UInt64, dir: URL) async {
-        let heartbeat = dir.appendingPathComponent(id + ".heartbeat")
-        let frame = dir.appendingPathComponent(id + ".jpg")
-        let done = dir.appendingPathComponent(id + ".done")
-        let request = dir.appendingPathComponent("request")
+    private func run(id: String, epoch: UInt64, channel: UInt64, capture: ScreenCaptureSession) async {
         let deadline = Date().addingTimeInterval(60)
         let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
         var started = false
         var lastPoll = Date.distantPast
-        var lastHeartbeat = Date.distantPast
-        var lastVideo = Date()
         var startedAt: Date?
         defer {
             peers.values.forEach { $0.close() }; peers.removeAll()
             active = false; preparing = false; viewers = 0; scope = nil
-            lastFrame = nil; runner = nil
-            for url in [heartbeat, frame, done] { try? FileManager.default.removeItem(at: url) }
-            if (try? String(contentsOf: request, encoding: .utf8)) == id { try? FileManager.default.removeItem(at: request) }
+            runner = nil
         }
         do {
             while !Task.isCancelled {
-                if Date().timeIntervalSince(lastHeartbeat) >= 1 {
-                    try Data(id.utf8).write(to: heartbeat, options: .atomic)
-                    lastHeartbeat = Date()
-                }
-                if FileManager.default.fileExists(atPath: done.path) { break }
-                if let modified = try? frame.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                   modified != lastFrame, let bytes = try? Data(contentsOf: frame), bytes.count <= 1024 * 1024 {
-                    lastFrame = modified
-                    let rendered = render(bytes)
-                    if rendered { lastVideo = Date() }
-                    if !started && rendered {
+                if let error = capture.failure { throw BridgeError.rejected(error) }
+                if capture.ended { break }
+                if let buffer = capture.takeFrame() {
+                    let rtcBuffer = RTCCVPixelBuffer(pixelBuffer: buffer)
+                    let frame = RTCVideoFrame(buffer: rtcBuffer, rotation: ._0, timeStampNs: Int64(DispatchTime.now().uptimeNanoseconds))
+                    source.capturer(capturer, didCapture: frame)
+                    if !started {
                         try Task.checkCancellation()
                         _ = try await call("publish_start", id, ["epoch":epoch,"channel_id":channel,"name":"iPhone 屏幕","bitrate":2000,"viewer_limit":4])
                         started = true; startedAt = Date()
@@ -114,7 +95,6 @@ final class ScreenPublisher: ObservableObject {
                 }
                 if !started && Date() > deadline { throw BridgeError.rejected("未开始系统屏幕共享") }
                 if started && !active && Date().timeIntervalSince(startedAt ?? Date()) > 25 { throw BridgeError.rejected("服务器未确认共享") }
-                if started && Date().timeIntervalSince(lastVideo) > 15 { throw BridgeError.rejected("屏幕采集已停止") }
                 if started && Date().timeIntervalSince(lastPoll) >= 0.2 {
                     lastPoll = Date()
                     let data = try await call("publish_poll", id)
@@ -162,22 +142,8 @@ final class ScreenPublisher: ObservableObject {
         }
         // Closing native peers first prevents any further media from being sent.
         peers.values.forEach { $0.close() }
+        await capture.stop()
         if started { _ = try? await call("publish_stop", id) }
-    }
-
-    private func render(_ bytes: Data) -> Bool {
-        guard let image = CIImage(data: bytes), image.extent.width >= 2, image.extent.height >= 2,
-              image.extent.width <= 1280, image.extent.height <= 1280 else { return false }
-        let w = Int(image.extent.width) & ~1, h = Int(image.extent.height) & ~1
-        var buffer: CVPixelBuffer?
-        let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]] as CFDictionary
-        guard CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA, attrs, &buffer) == kCVReturnSuccess,
-              let buffer else { return false }
-        context.render(image, to: buffer, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: CGColorSpaceCreateDeviceRGB())
-        let rtcBuffer = RTCCVPixelBuffer(pixelBuffer: buffer)
-        let frame = RTCVideoFrame(buffer: rtcBuffer, rotation: ._0, timeStampNs: Int64(DispatchTime.now().uptimeNanoseconds))
-        source.capturer(capturer, didCapture: frame)
-        return true
     }
 
     private func join(_ viewer: Int32, id: String) async throws {
@@ -188,6 +154,152 @@ final class ScreenPublisher: ObservableObject {
         let offer = try await peer.offer()
         guard !Task.isCancelled, offer.utf8.count < 8000 else { throw BridgeError.rejected("共享协商信息过长") }
         _ = try await call("publish_respond", id, ["viewer":viewer,"accept":true,"sdp":offer])
+    }
+}
+
+// The app remains launchable on iOS 26; only this concrete source uses iOS 27 APIs.
+@MainActor
+private protocol ScreenCaptureSession: AnyObject {
+    var failure: String? { get }
+    var ended: Bool { get }
+    func takeFrame() -> CVPixelBuffer?
+    func stop() async
+}
+
+// Retain at most one frame, not a queue of frames. The publisher consumes at 10 FPS.
+private final class CaptureFrameMailbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest: CVPixelBuffer?
+    private var closed = false
+
+    func offer(_ buffer: CVPixelBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        if !closed { latest = buffer }
+    }
+
+    func take() -> CVPixelBuffer? {
+        lock.lock(); defer { lock.unlock() }
+        let buffer = latest
+        latest = nil
+        return buffer
+    }
+
+    func close() {
+        lock.lock(); defer { lock.unlock() }
+        closed = true; latest = nil
+    }
+}
+
+@available(iOS 27.0, *)
+@MainActor
+private final class ScreenCaptureSource: NSObject, ScreenCaptureSession, SCContentSharingPickerObserver, SCStreamDelegate, SCStreamOutput {
+    private let picker = SCContentSharingPicker.shared
+    private let sampleQueue = DispatchQueue(label: "flspeak.capture.frames", qos: .userInitiated)
+    private nonisolated let mailbox = CaptureFrameMailbox()
+    private var stream: SCStream?
+    private var startup: Task<Void, Never>?
+    private var observing = false
+    private(set) var failure: String?
+    private(set) var ended = false
+
+    func present() {
+        guard picker.isAvailable else {
+            failure = "当前设备或系统限制不允许屏幕共享。"
+            ended = true
+            return
+        }
+        var configuration = SCContentSharingPickerConfiguration()
+        configuration.showsMicrophoneControl = false
+        configuration.showsCameraControl = false
+        picker.defaultConfiguration = configuration
+        picker.add(self)
+        observing = true
+        picker.isActive = true
+        picker.present()
+    }
+
+    func takeFrame() -> CVPixelBuffer? { mailbox.take() }
+
+    private func start(_ filter: SCContentFilter) {
+        guard !ended, stream == nil else { return }
+        let configuration = SCStreamConfiguration()
+        let size = filter.contentRect.size
+        if size.width > 0, size.height > 0 {
+            let scale = min(CGFloat(filter.pointPixelScale), 1280 / max(size.width, size.height))
+            if scale > 0 {
+                configuration.width = max(2, Int(size.width * scale) & ~1)
+                configuration.height = max(2, Int(size.height * scale) & ~1)
+            }
+        }
+        configuration.capturesAudio = false
+        // iOS does not expose macOS queueDepth, pixelFormat or minimumFrameInterval.
+        // Throttle on the consumer side; WebRTC accepts the system CVPixelBuffer.
+        let newStream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        stream = newStream
+        do {
+            try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+        } catch {
+            failure = error.localizedDescription
+            ended = true
+            return
+        }
+        startup = Task { [weak self] in
+            do { try await newStream.startCapture() }
+            catch {
+                guard let self, !self.ended else { return }
+                self.failure = error.localizedDescription
+                self.ended = true
+            }
+        }
+    }
+
+    func stop() async {
+        ended = true
+        mailbox.close()
+        if observing {
+            picker.remove(self)
+            picker.isActive = false
+            observing = false
+        }
+        // If the user stops while the system starts capture, wait for the start request
+        // to resolve before stopping the same stream.
+        if let startup { await startup.value }
+        startup = nil
+        if let stream { try? await stream.stopCapture() }
+        stream = nil
+    }
+
+    nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
+        Task { @MainActor [weak self] in
+            guard let self, self.stream == nil else { return }
+            self.ended = true
+        }
+    }
+
+    nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
+        Task { @MainActor [weak self] in self?.start(filter) }
+    }
+
+    nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
+        Task { @MainActor [weak self] in
+            guard let self, !self.ended else { return }
+            self.failure = error.localizedDescription
+            self.ended = true
+        }
+    }
+
+    nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
+        Task { @MainActor [weak self] in
+            guard let self, !self.ended else { return }
+            self.failure = error.localizedDescription
+            self.ended = true
+        }
+    }
+
+    nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, CMSampleBufferIsValid(sampleBuffer),
+              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        mailbox.offer(buffer)
     }
 }
 

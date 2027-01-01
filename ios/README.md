@@ -11,11 +11,11 @@
 - iPhone / iPad 原生系统标签栏、深浅色主题、Dynamic Type、浅色/深色/着色应用图标
 - 活跃语音会话后台音频模式、来电中断处理
 
-频道文件上传下载、频道管理、身份导入导出、富文本消息及屏幕共享收发已加入实验性实现，仍需编译与真机验证。所有构建均包含原生 WebRTC 和 ReplayKit 广播扩展；主动共享需为 App 与扩展授权同一 App Group，见 [屏幕共享说明](SCREEN_SHARE.md)。后台音频、蓝牙路由、钥匙串、设备上的 CPAL、Core ML 降噪及图标外观均须实机验证。iOS 不保证空闲客户端永远存活。
+频道文件上传下载、频道管理、身份导入导出、富文本消息及屏幕共享收发已加入实验性实现，仍需编译与真机验证。所有构建均包含原生 WebRTC；iOS 27 起可使用系统 ScreenCaptureKit 主动共享，无广播扩展和 App Group 签名依赖，见 [屏幕共享说明](SCREEN_SHARE.md)。后台音频、蓝牙路由、钥匙串、设备上的 CPAL、Core ML 降噪及图标外观均须实机验证。iOS 不保证空闲客户端永远存活。
 
 ## 构建
 
-macOS + Xcode 26 或更高 + Rustup + XcodeGen（brew install xcodegen）：
+macOS + Xcode 27 或更高 + Rustup + XcodeGen（brew install xcodegen）：
 
 ```sh
 bash ios/build-core.sh         # 真机 ARM64
@@ -23,7 +23,7 @@ bash ios/build-core.sh --simulator  # 同时构建 Apple Silicon 模拟器
 open ios/FlSpeak.xcodeproj
 ```
 
-使用 Xcode 选择自己的开发者团队及 Bundle ID，配置主应用、广播扩展及相同的 App Group 后签名。GitHub Actions 的 **iOS native** workflow 仅支持手动触发，可构建未签名 IPA，需自行签名后安装。编译产物不提交到仓库。
+使用 Xcode 选择自己的开发者团队及 Bundle ID，签名主应用及嵌入的 WebRTC.framework，无需配置 App Group。GitHub Actions 的 **iOS native** workflow 仅支持手动触发，可构建未签名 IPA，需自行签名后安装。编译产物不提交到仓库。
 
 已构建的 IPA 请从 [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases/latest) 下载。**仅提供未签名 IPA，不提供签名、签名证书或签名服务，必须自行签名后安装。**
 

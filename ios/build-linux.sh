@@ -12,7 +12,6 @@ if [[ "${1:-}" == "--preflight" ]]; then
   bash -n "$ios/build-icons-linux.sh"
   swift package --package-path "$ios" dump-package >/dev/null
   swiftc -frontend -parse -D FLS_NATIVE_WEBRTC "$ios"/App/*.swift
-  swiftc -frontend -parse "$ios"/Broadcast/*.swift
   bash -n "$ios/fetch-webrtc.sh"
   python3 -c 'import plistlib,sys; plistlib.load(open(sys.argv[1], "rb"))' "$ios/App/Info.plist"
   echo "Swift source parse, SwiftPM manifest and plist passed; no iOS compilation was performed."
@@ -36,6 +35,7 @@ print((bundle / definition["targetTriples"]["arm64-apple-ios"]["sdkRootPath"]).r
 PY
 )"
 test -d "$sdk_root/System/Library/Frameworks/SwiftUI.framework"
+test -d "$sdk_root/System/Library/Frameworks/ScreenCaptureKit.framework" || { echo "iOS 27 or newer SDK required" >&2; exit 1; }
 mkdir -p "$build"
 # Compile and validate assets before the expensive cross-compilation.
 rm -rf "$build/icon-assets"
@@ -93,14 +93,10 @@ cp -R "$build/coreml/DeepFilterNet3-Streaming.mlpackage" "$app/"
 mkdir -p "$app/CoreML-Licenses"
 cp "$build/coreml/LICENSE-APACHE" "$build/coreml/LICENSE-MIT" "$app/CoreML-Licenses/"
 cp -R "$build/icon-assets/." "$app/"
-test -s "$bin_dir/FlSpeakBroadcast"
-mkdir -p "$app/Frameworks" "$app/PlugIns/FlSpeakBroadcast.appex" "$app/WebRTC-Licenses"
+mkdir -p "$app/Frameworks" "$app/WebRTC-Licenses"
 cp -R "$build/webrtc-device/WebRTC.framework" "$app/Frameworks/"
 test -s "$app/Frameworks/WebRTC.framework/WebRTC"
 cp -R "$build/webrtc-device/Licenses/." "$app/WebRTC-Licenses/"
-install -m 755 "$bin_dir/FlSpeakBroadcast" "$app/PlugIns/FlSpeakBroadcast.appex/FlSpeakBroadcast"
-cp "$ios/Broadcast/Info.plist" "$app/PlugIns/FlSpeakBroadcast.appex/Info.plist"
-file "$app/PlugIns/FlSpeakBroadcast.appex/FlSpeakBroadcast" | grep -E 'Mach-O.*arm64'
 python3 - "$ios/App/Info.plist" "$ios/project.yml" "$app/Info.plist" "$build/icon-info.plist" <<'PY'
 import plistlib, re, sys
 with open(sys.argv[1], "rb") as f:
@@ -127,15 +123,7 @@ assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), version
 print(version)
 PY
 )"
-python3 - "$app/PlugIns/FlSpeakBroadcast.appex/Info.plist" "$app/Info.plist" <<'PY'
-import plistlib, sys
-p = sys.argv[1]
-info = plistlib.load(open(p, "rb"))
-app = plistlib.load(open(sys.argv[2], "rb"))
-for key in ("CFBundleVersion", "CFBundleShortVersionString", "MinimumOSVersion"):
-    info[key] = app[key]
-with open(p, "wb") as f: plistlib.dump(info, f)
-PY
+python3 "$ios/check-capture-package.py" "$app"
 ipa="$build/FlSpeak-iOS-v${version}-unsigned.ipa"
 rm -f "$ipa"
 (cd "$build/linux-package" && zip -q -r "$ipa" Payload)
