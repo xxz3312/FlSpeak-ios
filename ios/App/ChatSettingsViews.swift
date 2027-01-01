@@ -289,7 +289,6 @@ struct SettingsView: View {
                         Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—").foregroundStyle(.secondary)
                     }
                     LabeledContent("构建编号", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
-                    LabeledContent("构建类型", value: "完整版")
                     #if FLS_NATIVE_WEBRTC
                     LabeledContent("主动屏幕共享", value: store.publisher.canBroadcast ? "系统原生采集" : "需要 iOS 27")
                     #endif
