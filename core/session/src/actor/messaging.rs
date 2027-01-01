@@ -160,7 +160,14 @@ impl Actor {
     ) -> Result<(), SessionError> {
         let client = self.connected()?;
         let cmd = channel_management_command(action, channel_id, parent_id, name, description, permanent)?;
-        client.exec_command(&cmd, 5000).await.map_err(crate::channel_tools::protocol_error)?;
+        let options = tsclient_rs::CommandOptions {
+            timeout_ms: Some(5_000),
+            ..Default::default()
+        };
+        client
+            .exec_with_options(&cmd, Some(options))
+            .await
+            .map_err(crate::channel_tools::protocol_error)?;
         tracing::info!(target: "session", action, channel_id, parent_id, "channel management command completed");
         Ok(())
     }
