@@ -1,19 +1,18 @@
 # iOS 主动屏幕共享（实验性）
 
-普通 IPA 继续使用系统 WebKit 观看 TS6 共享，不附带额外的 WebRTC 二进制或广播扩展。完整 Linux 构建包含独立的 ReplayKit Broadcast Upload Extension、App Group 内有界单帧交接、原生 WebRTC 发布端，以及 Rust 会话中的 TS6 发布信令桥接。
+所有 IPA 使用系统 WebKit 观看 TS6 共享，并包含独立的 ReplayKit Broadcast Upload Extension、App Group 内有界单帧交接、原生 WebRTC 发布端，以及 Rust 会话中的 TS6 发布信令桥接。
 
 ## 构建
 
-在 GitHub Actions 的 **iOS Linux (experimental)** 手动运行时启用 `native_screen_share`。也可在已经配置好合法 xtool SDK 的 Linux 环境运行：
+在 GitHub Actions 运行 **iOS Linux (experimental)** 或 **iOS native**；也可在已经配置好合法 xtool SDK 的 Linux 环境运行：
 
 ```sh
-FLS_NATIVE_WEBRTC=1 bash ios/build-linux.sh
+bash ios/build-linux.sh
 ```
 
-- 完整产物：`FlSpeak-iOS-v<版本>-screen-share-unsigned.ipa`
-- 精简产物：`FlSpeak-iOS-v<版本>-unsigned.ipa`
+产物统一命名为 `FlSpeak-iOS-v<版本>-unsigned.ipa`。
 
-完整构建从 stasel/WebRTC 的 M154 发布下载预编译 XCFramework，校验固定 SHA-256，仅打包 iOS 设备 arm64 切片。不会附带其他平台切片或 Xcode SDK。Mac XcodeGen 构建暂保持精简模式。
+完整构建从 stasel/WebRTC 的 M154 发布下载预编译 XCFramework，校验固定 SHA-256，仅打包 iOS 设备 arm64 切片。不会附带其他平台切片或 Xcode SDK。macOS XcodeGen 同样包含广播扩展与 WebRTC。
 
 ## 自签要求
 
@@ -23,7 +22,7 @@ FLS_NATIVE_WEBRTC=1 bash ios/build-linux.sh
 group.top.zzyzen.flspeak.screen
 ```
 
-可参考 [AppGroup.entitlements](Broadcast/AppGroup.entitlements)。不能授权 App Group 或不支持签名扩展的工具只能安装精简版，不能通过仅修改 plist 伪造授权。若重新分配 Bundle ID 或 App Group，需要同步修改扩展标识和两端 group 常量后重新构建。
+可参考 [AppGroup.entitlements](Broadcast/AppGroup.entitlements)。签名工具必须支持签名扩展和授权 App Group；无法授权时主动共享不可用，且不再提供精简版。不能通过仅修改 plist 伪造授权。若重新分配 Bundle ID 或 App Group，需要同步修改扩展标识和两端 group 常量后重新构建。
 
 ## 使用与边界
 

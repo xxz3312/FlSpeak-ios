@@ -8,9 +8,13 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$dest"
 curl --fail --location --retry 3 "https://github.com/stasel/WebRTC/releases/download/$version/WebRTC-M154.xcframework.zip" -o "$tmp/WebRTC.zip"
-echo "$sha  $tmp/WebRTC.zip" | sha256sum --check -
+if command -v sha256sum >/dev/null 2>&1; then
+  echo "$sha  $tmp/WebRTC.zip" | sha256sum --check -
+else
+  echo "$sha  $tmp/WebRTC.zip" | shasum -a 256 -c -
+fi
 unzip -q "$tmp/WebRTC.zip" -d "$tmp"
-python3 - "$tmp" "$dest" <<'PY'
+python3 - "$tmp" "$dest" "${1:-}" <<'PY'
 import pathlib, plistlib, shutil, sys
 root = pathlib.Path(sys.argv[1])
 dest = pathlib.Path(sys.argv[2])
@@ -23,6 +27,10 @@ assert len(device) == 1, device
 entry = device[0]
 src = xc / entry["LibraryIdentifier"] / entry["LibraryPath"]
 assert (src / "WebRTC").is_file()
+if sys.argv[3] == "--xcframework":
+    full = dest.parent / "WebRTC.xcframework"
+    if full.exists(): shutil.rmtree(full)
+    shutil.copytree(xc, full, symlinks=True)
 target = dest / "WebRTC.framework"
 if target.exists(): shutil.rmtree(target)
 shutil.copytree(src, target, symlinks=True)

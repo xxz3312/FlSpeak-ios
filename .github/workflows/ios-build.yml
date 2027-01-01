@@ -70,14 +70,18 @@ jobs:
           xcodebuild -project ios/FlSpeak.xcodeproj -scheme FlSpeak -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build/DerivedData ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - name: Package unsigned IPA
         run: |
+          rm -rf ios/build/Payload
           mkdir -p ios/build/Payload
           cp -R ios/build/DerivedData/Build/Products/Release-iphoneos/FlSpeak.app ios/build/Payload/
           bash ios/strip-app.sh ios/build/Payload/FlSpeak.app/FlSpeak
+          test -s ios/build/Payload/FlSpeak.app/Frameworks/WebRTC.framework/WebRTC
+          test -s ios/build/Payload/FlSpeak.app/PlugIns/FlSpeakBroadcast.appex/FlSpeakBroadcast
           cd ios/build
-          ditto -c -k --keepParent Payload FlSpeak-iOS-unsigned.ipa
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/FlSpeak.app/Info.plist)"
+          ditto -c -k --keepParent Payload "FlSpeak-iOS-v${version}-unsigned.ipa"
       - uses: actions/upload-artifact@v4
         with:
           name: FlSpeak-iOS-unsigned
-          path: ios/build/FlSpeak-iOS-unsigned.ipa
+          path: ios/build/FlSpeak-iOS-v*-unsigned.ipa
           if-no-files-found: error
 

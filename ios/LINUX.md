@@ -41,8 +41,8 @@ bash ios/build-linux.sh --preflight
 bash ios/build-linux.sh
 ```
 
-The output is `ios/build/FlSpeak-iOS-v<version>-unsigned.ipa`. It is not developer-signed, requires signing before installation, and does not constitute device or simulator testing. The light, dark and tinted app icons are compiled into `Assets.car` with a pinned open-source asset compiler, and the generated icon metadata is merged into the app's Info.plist. The build verifies the appearance renditions and icon registration; actual rendering and switching still require device validation. macOS/Xcode remains the supported fallback. Prebuilt unsigned IPAs are available from [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases/latest); no signing, certificates or signing service are provided.
+The output is `ios/build/FlSpeak-iOS-v<version>-unsigned.ipa`. It is not developer-signed, requires signing before installation, and does not constitute device or simulator testing. The light, dark and tinted app icons are compiled into `Assets.car` with a pinned open-source asset compiler, and the generated icon metadata is merged into the app's Info.plist. The build verifies the appearance renditions and icon registration; actual rendering and switching still require device validation. macOS/Xcode is an alternative build path. Prebuilt unsigned IPAs are available from [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases/latest); no signing, certificates or signing service are provided.
 
-## Optional screen publishing
+## Screen publishing
 
-Set `FLS_NATIVE_WEBRTC=1` or enable the `native_screen_share` workflow input to build the experimental ReplayKit-enabled IPA. See [screen sharing and signing](SCREEN_SHARE.md). Default builds remain lightweight and receive-only.
+All builds include the experimental ReplayKit extension and native WebRTC. See [screen sharing and signing](SCREEN_SHARE.md) for App Group provisioning requirements. No receive-only package is produced.

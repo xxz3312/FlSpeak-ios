@@ -64,9 +64,9 @@ See [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases) for relea
 - Shared upstream Rust protocol and audio core, with no Flutter / Dart runtime.
 
 - Channel file browsing, upload/download, directory creation, rename and deletion; permission-aware member group management and kicking; TS3 INI identity import/export; channel creation, name/description editing and non-forced deletion; Markdown chat with headings, quotes, code blocks, lists, tables, collapsible details, spoilers, inline formatting and channel images.
-- Experimental TS6 screen-share viewer using system WebKit WebRTC (no bundled runtime). An optional full Linux build adds native WebRTC and a ReplayKit system broadcast extension (video only; requires App Group signing). [Screen sharing guide](ios/SCREEN_SHARE.md). Microphone testing also works while disconnected.
+- Experimental TS6 screen-share viewer using system WebKit WebRTC; all builds include native WebRTC and a ReplayKit system broadcast extension for publishing (video only; requires App Group signing). [Screen sharing guide](ios/SCREEN_SHARE.md). Microphone testing also works while disconnected.
 
-The iOS client is still in development. Official myTeamSpeak attachment transfer and advanced rich media such as math and Mermaid remain unsupported. Optional iOS screen publishing is experimental and has not yet been compiled or tested on a device. Channel image sending uses the current channel's server file area; external images require explicit confirmation. The new channel management, identity export and image features, as well as file transfer and screen viewing, require compilation and real-device interoperability testing. New icon appearance behavior still requires device testing.
+The iOS client is still in development. Official myTeamSpeak attachment transfer and advanced rich media such as math and Mermaid remain unsupported. iOS screen publishing is experimental and has not yet been compiled or tested on a device. Channel image sending uses the current channel's server file area; external images require explicit confirmation. The new channel management, identity export and image features, as well as file transfer and screen viewing, require compilation and real-device interoperability testing. New icon appearance behavior still requires device testing.
 
 ### Build
 

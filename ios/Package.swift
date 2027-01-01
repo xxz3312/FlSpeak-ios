@@ -7,25 +7,24 @@ let coreDirectory = URL(fileURLWithPath: #filePath)
     .appendingPathComponent("build/linux-target/aarch64-apple-ios/release")
     .path
 
-// Optional native publisher: Linux supplies the verified device framework.
-let enablePublisher = ProcessInfo.processInfo.environment["FLS_NATIVE_WEBRTC"] == "1"
+// Every build includes the native publisher and ReplayKit extension.
 let frameworkDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .appendingPathComponent("build/webrtc-device").path
-let nativeSwift: [SwiftSetting] = enablePublisher ? [.define("FLS_NATIVE_WEBRTC"), .unsafeFlags(["-F", frameworkDir])] : []
-let nativeLink: [LinkerSetting] = enablePublisher ? [
+let nativeSwift: [SwiftSetting] = [.define("FLS_NATIVE_WEBRTC"), .unsafeFlags(["-F", frameworkDir])]
+let nativeLink: [LinkerSetting] = [
     .unsafeFlags(["-F", frameworkDir, "-Xlinker", "-rpath", "-Xlinker", "@executable_path/Frameworks"]),
     .linkedFramework("WebRTC"), .linkedFramework("CoreImage"), .linkedFramework("CoreVideo"),
     .linkedFramework("ReplayKit")
-] : []
-let extraProducts: [Product] = enablePublisher ? [.executable(name: "FlSpeakBroadcast", targets: ["FlSpeakBroadcast"])] : []
-let extraTargets: [Target] = enablePublisher ? [
+]
+let extraProducts: [Product] = [.executable(name: "FlSpeakBroadcast", targets: ["FlSpeakBroadcast"])]
+let extraTargets: [Target] = [
     .executableTarget(name: "FlSpeakBroadcast", path: "Broadcast",
         exclude: ["Info.plist", "AppGroup.entitlements"],
         swiftSettings: [.unsafeFlags(["-application-extension"])],
         linkerSettings: [.linkedFramework("Foundation"), .linkedFramework("ReplayKit"), .linkedFramework("UIKit"),
             .linkedFramework("CoreImage"), .linkedFramework("ImageIO"),
             .unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])])
-] : []
+]
 
 let package = Package(
     name: "FlSpeak",

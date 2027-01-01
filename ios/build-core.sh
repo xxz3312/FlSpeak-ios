@@ -20,5 +20,6 @@ done
 rm -rf ios/build/FlSpeakCore.xcframework
 xcodebuild -create-xcframework "${args[@]}" -output ios/build/FlSpeakCore.xcframework
 test -s ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+bash ios/fetch-webrtc.sh --xcframework
 (cd ios && xcodegen generate)
 
