@@ -22,6 +22,8 @@ on:
       - 'core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - '.cargo/**'
+      - 'plugins/flspeak_ffi/rust/rust-toolchain.toml'
       - '.github/workflows/ios-linux.yml'
 permissions:
   contents: read
