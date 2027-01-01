@@ -634,6 +634,11 @@ pub enum SessionCommand {
         id: String,
         reply: oneshot::Sender<Result<(), SessionError>>,
     },
+    ExportTs3Identity {
+        id: String,
+        path: String,
+        reply: oneshot::Sender<Result<(), SessionError>>,
+    },
     PreviewTs3IdentityImport {
         path: String,
         reply: oneshot::Sender<Result<Ts3IdentityImportPreview, SessionError>>,
@@ -690,6 +695,22 @@ pub enum SessionCommand {
     },
     ListChannels {
         reply: oneshot::Sender<Result<Vec<ChannelView>, SessionError>>,
+    },
+    ManageChannel {
+        action: String,
+        channel_id: u64,
+        parent_id: u64,
+        name: String,
+        description: Option<String>,
+        permanent: bool,
+        epoch: u64,
+        reply: oneshot::Sender<Result<(), SessionError>>,
+    },
+    SendChannelImage {
+        channel_id: u64,
+        epoch: u64,
+        bytes: Vec<u8>,
+        reply: oneshot::Sender<Result<(), SessionError>>,
     },
     ChannelDescription {
         channel_id: u64,
@@ -1588,6 +1609,12 @@ impl SessionHandle {
         rx.await.map_err(|_| SessionError::Closed)?
     }
 
+    pub async fn export_ts3_identity(&self, id: String, path: String) -> Result<(), SessionError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(SessionCommand::ExportTs3Identity { id, path, reply })?;
+        rx.await.map_err(|_| SessionError::Closed)?
+    }
+
     pub async fn preview_ts3_identity_import(
         &self,
         path: String,
@@ -1710,6 +1737,18 @@ impl SessionHandle {
     pub async fn list_channels(&self) -> Result<Vec<ChannelView>, SessionError> {
         let (reply, rx) = oneshot::channel();
         self.send(SessionCommand::ListChannels { reply })?;
+        rx.await.map_err(|_| SessionError::Closed)?
+    }
+
+    pub async fn manage_channel(&self, action: String, channel_id: u64, parent_id: u64, name: String, description: Option<String>, permanent: bool, epoch: u64) -> Result<(), SessionError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(SessionCommand::ManageChannel { action, channel_id, parent_id, name, description, permanent, epoch, reply })?;
+        rx.await.map_err(|_| SessionError::Closed)?
+    }
+
+    pub async fn send_channel_image(&self, channel_id: u64, epoch: u64, bytes: Vec<u8>) -> Result<(), SessionError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(SessionCommand::SendChannelImage { channel_id, epoch, bytes, reply })?;
         rx.await.map_err(|_| SessionError::Closed)?
     }
 

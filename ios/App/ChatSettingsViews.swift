@@ -1,11 +1,16 @@
 import SwiftUI
 import AVKit
 import UIKit
+import UniformTypeIdentifiers
 
 struct ChatView: View {
     @EnvironmentObject private var store: SessionStore
     @State private var draft = ""
     @State private var search = ""
+    @State private var pickingImage = false
+    @State private var imageSending = false
+    @State private var imageTarget: (epoch: UInt64, channel: UInt64)?
+    @State private var imageError: String?
     private var filteredMessages: [ChatMessage] {
         guard !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return store.visibleMessages }
         return store.visibleMessages.filter { $0.message.localizedCaseInsensitiveContains(search) || $0.from.localizedCaseInsensitiveContains(search) }
@@ -47,7 +52,14 @@ struct ChatView: View {
                         .onChange(of: store.chatScope) { _, _ in search = ""; proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                     Divider()
+                    if imageSending { ProgressView("正在发送图片").font(.caption).padding(4) }
+                    if let imageError { Text(imageError).font(.caption).foregroundStyle(.red).padding(4) }
                     HStack(alignment: .bottom, spacing: 10) {
+                        if store.chatScope == .channel {
+                            Button { imageTarget = (store.snapshot.connectionEpoch, store.snapshot.channelId); pickingImage = true } label: {
+                                Image(systemName: "photo").font(.title2)
+                            }.accessibilityLabel("发送图片").disabled(imageSending || store.busy)
+                        }
                         TextField("发送消息", text: $draft, axis: .vertical).lineLimit(1...4)
                             .padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20))
                         Button {
@@ -58,6 +70,12 @@ struct ChatView: View {
                         }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.busy)
                             .accessibilityLabel("发送消息")
                     }.padding(12)
+                }
+                .fileImporter(isPresented: $pickingImage, allowedContentTypes: [.png, .jpeg, .gif, .webP]) { result in
+                    switch result {
+                    case .success(let source): Task { await sendImage(source) }
+                    case .failure(let error): imageError = error.localizedDescription
+                    }
                 }
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .searchable(text: $search, prompt: "搜索当前会话消息")
@@ -90,6 +108,27 @@ struct ChatView: View {
             }
         }
     }
+
+    private func sendImage(_ source: URL) async {
+        guard !imageSending, let target = imageTarget, store.snapshot.connected,
+              store.snapshot.connectionEpoch == target.epoch, store.snapshot.channelId == target.channel,
+              store.chatScope == .channel else { return }
+        imageSending = true; imageError = nil
+        defer { imageSending = false }
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: local) }
+        do {
+            let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size > 0, size <= 20 * 1024 * 1024 else { throw BridgeError.rejected("图片最大支持 20 MiB") }
+            try await Task.detached { try FileManager.default.copyItem(at: source, to: local) }.value
+            guard store.snapshot.connectionEpoch == target.epoch, store.snapshot.channelId == target.channel, store.chatScope == .channel else {
+                throw BridgeError.rejected("聊天目标已变更")
+            }
+            _ = try await CoreBridge.call(["op":"chat_image_send","channel_id":target.channel,"epoch":target.epoch,"path":local.path])
+        } catch { imageError = error.localizedDescription }
+    }
 }
 
 struct MessageBubble: View {
@@ -97,8 +136,28 @@ struct MessageBubble: View {
     static func formatted(_ value: String) -> AttributedString {
         // The Rust session already normalizes incoming BBCode to Markdown.
         // Inline parsing avoids fetching or embedding external images.
-        (try? AttributedString(markdown: value,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value)
+        func parse(_ text: String) -> AttributedString {
+            (try? AttributedString(markdown: text,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        }
+        // TS6 adds underline and highlight delimiters beyond CommonMark.
+        guard let regex = try? NSRegularExpression(pattern: #"\+\+([^+\n]+)\+\+|==([^=\n]+)=="#) else { return parse(value) }
+        var result = AttributedString()
+        var cursor = value.startIndex
+        for match in regex.matches(in: value, range: NSRange(value.startIndex..., in: value)) {
+            guard let range = Range(match.range, in: value) else { continue }
+            result += parse(String(value[cursor..<range.lowerBound]))
+            let underline = Range(match.range(at: 1), in: value)
+            if let content = underline ?? Range(match.range(at: 2), in: value) {
+                var part = parse(String(value[content]))
+                if underline != nil { part.underlineStyle = .single }
+                else { part.backgroundColor = Color.yellow.opacity(0.45) }
+                result += part
+            }
+            cursor = range.upperBound
+        }
+        result += parse(String(value[cursor...]))
+        return result
     }
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -108,7 +167,7 @@ struct MessageBubble: View {
                     Text(message.from).font(.caption.weight(.semibold))
                     Text(Date(timeIntervalSince1970: Double(message.at) / 1000), style: .time).font(.caption2)
                 }.foregroundStyle(.secondary)
-                Text(Self.formatted(message.message))
+                RichMessageView(message: message)
                     .environment(\.openURL, OpenURLAction { url in
                         guard let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) else { return .discarded }
                         return .systemAction
@@ -224,6 +283,7 @@ struct IdentitySettingsView: View {
     @State private var creating = false
     @State private var removing: IdentityProfile?
     @State private var importing = false
+    @State private var exporting: IdentityProfile?
     var body: some View {
         List {
             if store.snapshot.identitiesLocked {
@@ -246,6 +306,8 @@ struct IdentitySettingsView: View {
                         Button("设为当前身份", systemImage: "checkmark.circle") {
                             Task { await store.perform(["op":"identity_activate", "id":identity.id]) }
                         }.disabled(identity.corrupted || identity.id == store.snapshot.activeIdentityId || store.snapshot.active || store.snapshot.identitiesLocked)
+                        Button("导出身份", systemImage: "square.and.arrow.up") { exporting = identity }
+                            .disabled(identity.corrupted || store.snapshot.identitiesLocked || store.busy)
                         Button("重命名", systemImage: "pencil") { editor = identity }
                             .disabled(store.snapshot.active || store.snapshot.identitiesLocked)
                         Button("删除", systemImage: "trash", role: .destructive) { removing = identity }
@@ -263,6 +325,7 @@ struct IdentitySettingsView: View {
         .navigationTitle("身份管理")
         .sheet(isPresented: $creating) { IdentityEditor(identity: nil) }
         .sheet(isPresented: $importing) { IdentityImportView() }
+        .sheet(item: $exporting) { IdentityExportView(identity: $0) }
         .sheet(item: $editor) { IdentityEditor(identity: $0) }
         .confirmationDialog("删除身份？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("删除", role: .destructive) {

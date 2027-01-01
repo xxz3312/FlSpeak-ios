@@ -420,6 +420,24 @@ fn parse_der_p256_uint(raw: &[u8]) -> Result<[u8; P256_KEY_SIZE], Ts3IniError> {
     Ok(out)
 }
 
+/// Encode a portable TS3 INI and verify it with the same strict import parser.
+pub(crate) fn export_ts3_ini(identity: &Identity, nickname: &str) -> Result<Zeroizing<String>, Ts3IniError> {
+    let exported = Zeroizing::new(identity.export());
+    let (d_b64, _) = exported.rsplit_once(':').ok_or(Ts3IniError::InvalidKey)?;
+    let d = Zeroizing::new(STANDARD.decode(d_b64).map_err(|_| Ts3IniError::InvalidKey)?);
+    let (x, y) = parse_ts_public_key_xy(identity.public_key())?;
+    let der = Zeroizing::new(build_ltc_der_parts(&LTC_ECC_PRIVATE_BIT_STRING, &[P256_KEY_SIZE as u8], &x, &y, &d));
+    let mut buf = Zeroizing::new(STANDARD.encode(&*der).into_bytes());
+    let payload = Zeroizing::new(obfuscate_and_wrap(&mut buf, identity.offset()));
+    let clean = nickname.replace(['\r', '\n'], " ").replace('\\', "\\\\").replace('"', "\\\"");
+    let result = Zeroizing::new(format!("[Identity]\nid=FlSpeak\nnickname=\"{clean}\"\nidentity=\"{}\"\n", payload.as_str()));
+    let verified = parse_ts3_ini_bytes(result.as_bytes())?;
+    if verified.identity.public_key() != identity.public_key() || verified.identity.offset() != identity.offset() {
+        return Err(Ts3IniError::InvalidKey);
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 pub(crate) fn encode_ts3_ini(
     identity: &Identity,
@@ -443,7 +461,6 @@ pub(crate) fn encode_ts3_identity_field(identity: &Identity, trailing_zeros: usi
     obfuscate_and_wrap(&mut buf, identity.offset())
 }
 
-#[cfg(test)]
 fn obfuscate_and_wrap(buf: &mut [u8], offset: u64) -> String {
     let xor_len = buf.len().min(TS3_OBFUSCATION_XOR_LEN);
     for (byte, key_byte) in buf[..xor_len]
@@ -483,7 +500,6 @@ fn build_ltc_private_der(identity: &Identity) -> Vec<u8> {
     )
 }
 
-#[cfg(test)]
 fn build_ltc_der_parts(
     bit_string: &[u8],
     size_bytes: &[u8],
@@ -491,7 +507,7 @@ fn build_ltc_der_parts(
     y: &[u8],
     d: &[u8],
 ) -> Vec<u8> {
-    let mut body = Vec::new();
+    let mut body = Zeroizing::new(Vec::new());
     push_der_tlv(&mut body, 0x03, bit_string);
     push_der_tlv(&mut body, 0x02, size_bytes);
     push_der_uint(&mut body, x);
@@ -502,14 +518,13 @@ fn build_ltc_der_parts(
     der
 }
 
-#[cfg(test)]
 fn push_der_uint(out: &mut Vec<u8>, bytes: &[u8]) {
     let first_non_zero = bytes
         .iter()
         .position(|&b| b != 0)
         .unwrap_or(bytes.len().saturating_sub(1));
     let trimmed = &bytes[first_non_zero..];
-    let mut encoded = Vec::with_capacity(trimmed.len() + 1);
+    let mut encoded = Zeroizing::new(Vec::with_capacity(trimmed.len() + 1));
     if trimmed.first().is_some_and(|&b| b & 0x80 != 0) {
         encoded.push(0x00);
     }
@@ -517,7 +532,6 @@ fn push_der_uint(out: &mut Vec<u8>, bytes: &[u8]) {
     push_der_tlv(out, 0x02, &encoded);
 }
 
-#[cfg(test)]
 fn push_der_tlv(out: &mut Vec<u8>, tag: u8, body: &[u8]) {
     out.push(tag);
     if body.len() < 0x80 {
@@ -537,6 +551,15 @@ fn push_der_tlv(out: &mut Vec<u8>, tag: u8, body: &[u8]) {
 mod tests {
     use super::*;
     use tsclient_rs::{UidAlgorithm, generate_identity_sync};
+
+    #[test]
+    fn production_export_roundtrip() {
+        let original = generate_identity_sync(0).unwrap();
+        let exported = export_ts3_ini(&original, "FlSpeak Test").unwrap();
+        let parsed = parse_ts3_ini_bytes(exported.as_bytes()).unwrap();
+        assert_eq!(parsed.identity.export(), original.export());
+        assert_eq!(parsed.suggested_nickname.as_deref(), Some("FlSpeak Test"));
+    }
 
     #[test]
     fn roundtrip_preserves_identity_uids_level_and_nickname() {

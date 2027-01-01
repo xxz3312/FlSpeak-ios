@@ -67,6 +67,7 @@ enum Command {
     IdentityRename { id: String, nickname: String },
     IdentityActivate { id: String },
     IdentityDelete { id: String },
+    IdentityExport { id: String, path: String },
     IdentityPreview { path: String },
     IdentityImport { path: String, nickname: Option<String>, set_active: bool },
     MemberAccess { epoch: u64 },
@@ -81,6 +82,10 @@ enum Command {
     FileStart { channel_id: u64, epoch: u64, remote_path: String, local_path: String, password: Option<String>, upload: bool },
     FilePoll { id: u64 },
     FileCancel { id: u64 },
+    ChannelManage { action: String, channel_id: u64, parent_id: u64, name: String, description: Option<String>, permanent: bool, epoch: u64 },
+    ChatImageSend { channel_id: u64, epoch: u64, path: String },
+    ChatImageFetch { channel_id: u64, epoch: u64, path: String, destination: String },
+    ExternalImageFetch { url: String, destination: String },
     ChannelDescription { channel_id: u64 },
     PrivilegeKey { token: String },
     MicTest { enabled: bool },
@@ -294,6 +299,30 @@ fn run(command: Command) -> Result<Value, String> {
             Command::ChannelDescription { channel_id } => { return Ok(json!(call!(h.channel_description(channel_id)))); }
             Command::PrivilegeKey { token } => { call!(h.use_privilege_key(token)); }
             Command::MicTest { enabled } => { call!(h.set_mic_test(enabled, None)); }
+            Command::ChannelManage { action, channel_id, parent_id, name, description, permanent, epoch } => {
+                call!(h.manage_channel(action,channel_id,parent_id,name,description,permanent,epoch));
+            }
+            Command::ChatImageSend { channel_id, epoch, path } => {
+                use std::io::Read;
+                check_epoch!(epoch);
+                let file = std::fs::File::open(path).map_err(|_| "Cannot open image")?;
+                let mut bytes = Vec::new();
+                file.take(20 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|_| "Cannot read image")?;
+                if bytes.len() > 20 * 1024 * 1024 { return Err("Image exceeds size limit".into()); }
+                call!(h.send_channel_image(channel_id, epoch, bytes));
+            }
+            Command::ChatImageFetch { channel_id, epoch, path, destination } => {
+                check_epoch!(epoch);
+                let bytes = call!(h.fetch_channel_image(channel_id,path));
+                std::fs::write(destination, bytes).map_err(|_| "Cannot save image")?;
+            }
+            Command::ExternalImageFetch { url, destination } => {
+                let bytes = call!(session::fetch_image_with_options(&url, session::FetchImageOptions {
+                    allow_untrusted_network: true, bypass_negative_cache: true
+                }, None));
+                std::fs::write(destination, bytes).map_err(|_| "Cannot save image")?;
+            }
+            Command::IdentityExport { id, path } => { call!(h.export_ts3_identity(id,path)); }
             Command::IdentityPreview { path } => {
                 let p = call!(h.preview_ts3_identity_import(path));
                 return Ok(json!({"nickname":p.suggested_nickname,"security_level":p.security_level,"duplicate_id":p.duplicate_identity_id}));

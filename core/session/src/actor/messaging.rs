@@ -94,7 +94,77 @@ impl DmTypingState {
     }
 }
 
+fn escape_channel_value(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => result.push_str("\\\\"),
+            '/' => result.push_str("\\/"),
+            ' ' => result.push_str("\\s"),
+            '|' => result.push_str("\\p"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            _ => result.push(c),
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod ios_channel_management_tests {
+    use super::*;
+    #[test]
+    fn command_escaping_and_delete_safety() {
+        let cmd = channel_management_command("create", 0, 12, "A B|C", Some("line\nnext"), true).unwrap();
+        assert_eq!(cmd, "channelcreate cpid=12 channel_name=A\\sB\\pC channel_flag_permanent=1 channel_description=line\\nnext");
+        assert_eq!(channel_management_command("delete", 12, 0, "", None, false).unwrap(), "channeldelete cid=12 force=0");
+        assert!(channel_management_command("delete", 0, 0, "", None, false).is_err());
+    }
+}
+
+fn channel_management_command(action: &str, cid: u64, parent: u64, name: &str, description: Option<&str>, permanent: bool) -> Result<String, SessionError> {
+    if action == "delete" && cid != 0 {
+        // Never force deletion of occupied channels or subtrees.
+        return Ok(format!("channeldelete cid={cid} force=0"));
+    }
+    if name.trim().is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control)
+        || description.is_some_and(|x| x.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))) {
+        return Err(SessionError::Protocol("invalid channel name or description".into()));
+    }
+    let name = escape_channel_value(name.trim());
+    let mut cmd = match action {
+        "create" => format!("channelcreate cpid={parent} channel_name={name} channel_flag_permanent={}", u8::from(permanent)),
+        "edit" if cid != 0 => format!("channeledit cid={cid} channel_name={name}"),
+        _ => return Err(SessionError::OperationUnsupported),
+    };
+    if let Some(value) = description {
+        cmd.push_str(" channel_description=");
+        cmd.push_str(&escape_channel_value(value));
+    }
+    if cmd.len() > crate::MAX_COMMAND_LINE_BYTES {
+        return Err(SessionError::Protocol("channel description is too long".into()));
+    }
+    Ok(cmd)
+}
+
 impl Actor {
+    pub(super) async fn manage_channel(
+        &mut self,
+        action: &str,
+        channel_id: u64,
+        parent_id: u64,
+        name: &str,
+        description: Option<&str>,
+        permanent: bool,
+    ) -> Result<(), SessionError> {
+        let client = self.connected()?;
+        let cmd = channel_management_command(action, channel_id, parent_id, name, description, permanent)?;
+        client.exec_command(&cmd, 5000).await.map_err(crate::channel_tools::protocol_error)?;
+        tracing::info!(target: "session", action, channel_id, parent_id, "channel management command completed");
+        Ok(())
+    }
+
     pub(super) async fn send_chat_composing(&self, client_id: i32) -> Result<(), SessionError> {
         if client_id <= 0 || self.self_client_id == Some(client_id) {
             return Ok(());

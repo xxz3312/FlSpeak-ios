@@ -100,6 +100,10 @@ impl Actor {
             SessionCommand::DeleteIdentity { id, reply } => {
                 reply_logged("delete_identity", reply, self.delete_identity(id));
             }
+            SessionCommand::ExportTs3Identity { id, path, reply } => {
+                let result = self.identities.export_ts3(&id, std::path::Path::new(&path));
+                reply_logged("export_ts3_identity", reply, result);
+            }
             SessionCommand::PreviewTs3IdentityImport { path, reply } => {
                 reply_logged(
                     "preview_ts3_identity_import",
@@ -217,6 +221,27 @@ impl Actor {
             }
             SessionCommand::ListChannels { reply } => {
                 reply_logged("list_channels", reply, self.list_channels().await);
+            }
+            SessionCommand::ManageChannel { action, channel_id, parent_id, name, description, permanent, epoch, reply } => {
+                let result = if self.connection_epoch != epoch {
+                    Err(SessionError::NotConnected)
+                } else {
+                    self.manage_channel(&action, channel_id, parent_id, &name, description.as_deref(), permanent).await
+                };
+                reply_logged("manage_channel", reply, result);
+            }
+            SessionCommand::SendChannelImage { channel_id, epoch, bytes, reply } => {
+                let result = if self.connection_epoch != epoch || self.self_channel_id != channel_id || self.client.is_none() {
+                    Err(SessionError::NotInChannel)
+                } else {
+                    match self.upload_channel_image(channel_id, bytes, None, None).await {
+                        Ok(uri) if self.connection_epoch == epoch && self.self_channel_id == channel_id =>
+                            self.send_text(2, channel_id, format!("![](<{uri}>)")).await,
+                        Ok(_) => Err(SessionError::NotInChannel),
+                        Err(err) => Err(err),
+                    }
+                };
+                reply_logged("send_channel_image", reply, result);
             }
             SessionCommand::ChannelDescription { channel_id, reply } => {
                 if self.client.is_some() {

@@ -10,6 +10,7 @@ struct ChannelsView: View {
     @State private var selectedStream: ScreenStream?
     @State private var detailsChannel: VoiceChannel?
     @State private var filesChannel: VoiceChannel?
+    @State private var channelEditor: ChannelEditorRequest?
     @State private var showNetwork = false
     @State private var showPrivilege = false
 
@@ -104,6 +105,7 @@ struct ChannelsView: View {
                 if store.snapshot.connected {
                     ToolbarItem(placement: .secondaryAction) {
                         Menu {
+                            Button("创建频道", systemImage: "plus.circle") { channelEditor = .init(action: .create, channel: nil, parent: 0, epoch: store.snapshot.connectionEpoch) }
                             Button("网络质量", systemImage: "antenna.radiowaves.left.and.right") { showNetwork = true }
                             Button("使用权限密钥", systemImage: "key") { showPrivilege = true }
                             if let channel = store.snapshot.currentChannel {
@@ -137,6 +139,7 @@ struct ChannelsView: View {
             }
             .sheet(item: $detailsChannel) { ChannelDetailsView(channel: $0) }
             .sheet(item: $filesChannel) { ChannelFilesView(channel: $0, epoch: store.snapshot.connectionEpoch) }
+            .sheet(item: $channelEditor) { ChannelEditorView(request: $0) }
             .sheet(isPresented: $showNetwork) { NetworkDetailsView() }
             .sheet(isPresented: $showPrivilege) { PrivilegeKeyView() }
             .onChange(of: expandableChannelIDs) { _, ids in
@@ -227,6 +230,9 @@ struct ChannelsView: View {
                 .contextMenu {
                     Button("频道详情", systemImage: "info.circle") { detailsChannel = row.channel }
                     Button("频道文件", systemImage: "folder") { filesChannel = row.channel }
+                    Button("创建子频道", systemImage: "plus.rectangle.on.folder") { channelEditor = .init(action: .create, channel: nil, parent: row.id, epoch: store.snapshot.connectionEpoch) }
+                    Button("编辑频道", systemImage: "pencil") { channelEditor = .init(action: .edit, channel: row.channel, parent: row.channel.parentId, epoch: store.snapshot.connectionEpoch) }
+                    Button("删除频道", systemImage: "trash", role: .destructive) { channelEditor = .init(action: .delete, channel: row.channel, parent: row.channel.parentId, epoch: store.snapshot.connectionEpoch) }
                 }
         }.padding(.leading, CGFloat(row.depth) * 20)
     }
