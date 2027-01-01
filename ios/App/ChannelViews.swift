@@ -7,6 +7,9 @@ struct ChannelsView: View {
     @State private var passwordChannel: VoiceChannel?
     @State private var channelPassword = ""
     @State private var selectedMember: Member?
+    @State private var detailsChannel: VoiceChannel?
+    @State private var showNetwork = false
+    @State private var showPrivilege = false
 
     var body: some View {
         NavigationStack {
@@ -43,6 +46,10 @@ struct ChannelsView: View {
                                 Spacer()
                                 Text("\(store.snapshot.clients.count) 人").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                             }.padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                                .onTapGesture { showNetwork = true }
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityHint("查看网络质量")
                         }
                         Section("频道") {
                             ForEach(visibleRows) { row in
@@ -63,6 +70,17 @@ struct ChannelsView: View {
             }
             .navigationTitle(store.snapshot.activeServer?.label ?? "频道")
             .toolbar {
+                if store.snapshot.connected {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Menu {
+                            Button("网络质量", systemImage: "antenna.radiowaves.left.and.right") { showNetwork = true }
+                            Button("使用权限密钥", systemImage: "key") { showPrivilege = true }
+                            if let channel = store.snapshot.currentChannel {
+                                Button("频道详情", systemImage: "info.circle") { detailsChannel = channel }
+                            }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
+                }
                 if store.snapshot.active {
                     ToolbarItem(placement: .primaryAction) {
                         Button("断开连接", systemImage: "phone.down.fill", role: .destructive) { Task { await store.disconnect() } }.tint(.red)
@@ -82,6 +100,9 @@ struct ChannelsView: View {
                 }.presentationDetents([.medium])
             }
             .sheet(item: $selectedMember) { MemberDetails(member: $0) }
+            .sheet(item: $detailsChannel) { ChannelDetailsView(channel: $0) }
+            .sheet(isPresented: $showNetwork) { NetworkDetailsView() }
+            .sheet(isPresented: $showPrivilege) { PrivilegeKeyView() }
             .onChange(of: expandableChannelIDs) { _, ids in
                 // A channel that becomes empty must not retain a stale collapsed state.
                 collapsed.formIntersection(ids)
@@ -151,6 +172,9 @@ struct ChannelsView: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(store.busy)
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .contextMenu {
+                    Button("频道详情", systemImage: "info.circle") { detailsChannel = row.channel }
+                }
         }.padding(.leading, CGFloat(row.depth) * 14)
     }
 }
@@ -174,6 +198,9 @@ struct MemberRow: View {
             if member.away { Image(systemName: "moon.fill").foregroundStyle(.secondary).accessibilityLabel("离开") }
             if member.inputMuted { Image(systemName: "mic.slash").foregroundStyle(.secondary).accessibilityLabel("静音") }
             if member.outputMuted { Image(systemName: "speaker.slash").foregroundStyle(.secondary).accessibilityLabel("禁听") }
+            if member.isRecording { Image(systemName: "record.circle").foregroundStyle(.red).accessibilityLabel("正在录制") }
+            if member.isPrioritySpeaker { Image(systemName: "exclamationmark.bubble").foregroundStyle(.secondary).accessibilityLabel("优先发言") }
+            if member.isStreaming { Image(systemName: "rectangle.on.rectangle").foregroundStyle(.secondary).accessibilityLabel("正在共享屏幕") }
             if speaking { Image(systemName: "waveform").foregroundStyle(.green).accessibilityLabel("正在发言") }
         }.font(.subheadline)
     }
@@ -228,29 +255,142 @@ struct MemberDetails: View {
     @State private var poke = ""
     @State private var volume = 0.0
     @State private var muted = false
+    @State private var epoch: UInt64?
+    private var online: Bool { store.snapshot.connected && epoch == store.snapshot.connectionEpoch && store.snapshot.clients.contains { $0.id == member.id && $0.uid == member.uid } }
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     MemberRow(member: member, speaking: store.snapshot.speaking.contains(member.id), selfMember: member.id == store.snapshot.clientId)
                 }
-                if member.id != store.snapshot.clientId {
+                Section("成员信息") {
+                    if let country = member.country, !country.isEmpty { LabeledContent("国家或地区", value: country) }
+                    if let application = member.appName { LabeledContent("客户端", value: application + (member.appVersion.map { " " + $0 } ?? "")) }
+                    LabeledContent("发言权限值", value: String(member.talkPower))
+                    if let away = member.awayMessage, !away.isEmpty { LabeledContent("离开说明", value: away) }
+                    if !member.uid.isEmpty { Text(member.uid).font(.caption).textSelection(.enabled) }
+                }
+                if member.id != store.snapshot.clientId && !member.uid.isEmpty {
                     Section {
-                        Button("发送私聊", systemImage: "message") { store.chatScope = .direct(member.uid); store.tab = .chat; dismiss() }
+                        Button("发送私聊", systemImage: "message") { store.chatScope = .direct(member.uid); store.tab = .chat; dismiss() }.disabled(!online)
                         TextField("戳一戳消息", text: $poke)
                         Button("发送戳一戳") { Task { if await store.perform(["op":"poke","client_id":member.id,"message":poke]) { dismiss() } } }
-                            .disabled(poke.isEmpty || store.busy)
+                            .disabled(poke.isEmpty || store.busy || !online)
                     }
                     Section("本地音量") {
                         Toggle("静音此成员", isOn: $muted)
                         Slider(value: $volume, in: -100...100, step: 5) { Text("音量调整") }
-                        Text("\(Int(volume))%").monospacedDigit().foregroundStyle(.secondary)
-                        Button("应用") { Task { if await store.perform(["op":"member_audio", "uid":member.uid, "volume":Int(volume),"muted":muted]) { dismiss() } } }
+                        HStack {
+                            Text("\(Int(volume) + 100)%").monospacedDigit().foregroundStyle(.secondary)
+                            Spacer()
+                            Button("恢复默认") { volume = 0; muted = false }
+                        }
+                        Button("应用") { Task { if await store.perform(["op":"member_audio", "uid":member.uid, "volume":Int(volume),"muted":muted]) { dismiss() } } }.disabled(store.busy || !online)
                     }
                 }
             }.navigationTitle(member.nickname).navigationBarTitleDisplayMode(.inline)
+                .onAppear {
+                    epoch = store.snapshot.connectionEpoch
+                    if let setting = store.snapshot.memberAudio.first(where: { $0.uid == member.uid }) {
+                        volume = Double(setting.volumeOffsetPercent); muted = setting.muted
+                    }
+                }
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }.presentationDetents([.medium, .large])
     }
 }
 
+
+struct ChannelDetailsView: View {
+    @EnvironmentObject private var store: SessionStore
+    @Environment(\.dismiss) private var dismiss
+    let channel: VoiceChannel
+    @State private var description: String?
+    @State private var failure: String?
+    @State private var loading = false
+    private var current: VoiceChannel { store.snapshot.channels.first { $0.id == channel.id } ?? channel }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("频道信息") {
+                    LabeledContent("名称", value: current.name)
+                    LabeledContent("成员", value: String(store.snapshot.clients.filter { $0.channelId == current.id }.count))
+                    if current.maxClientsLimited == true, let max = current.maxClients {
+                        LabeledContent("人数上限", value: String(max))
+                    } else if current.maxClientsLimited == false {
+                        LabeledContent("人数上限", value: "无限制")
+                    }
+                    LabeledContent("密码保护", value: current.passwordProtected ? "开启" : "关闭")
+                    LabeledContent("频道 ID", value: String(current.id))
+                }
+                Section("频道描述") {
+                    if loading { ProgressView() }
+                    else if let failure {
+                        Text(failure).foregroundStyle(.secondary)
+                        Button("重试") { Task { await reload() } }
+                    } else if let description {
+                        Text(description.isEmpty ? "暂无频道描述" : description).textSelection(.enabled)
+                    }
+                }
+            }
+            .navigationTitle("频道详情").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .task { await reload() }
+            .onChange(of: store.snapshot.connectionEpoch) { _, _ in dismiss() }
+        }
+    }
+    private func reload() async {
+        loading = true; failure = nil
+        defer { loading = false }
+        do { description = try await store.channelDescription(channel) }
+        catch { failure = error.localizedDescription }
+    }
+}
+
+struct NetworkDetailsView: View {
+    @EnvironmentObject private var store: SessionStore
+    @Environment(\.dismiss) private var dismiss
+    private func metric(_ value: Double?, suffix: String) -> String {
+        guard let value, value.isFinite else { return "—" }
+        return String(format: "%.1f %@", value, suffix)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("实时网络质量") {
+                    LabeledContent("延迟", value: metric(store.snapshot.network?.ping, suffix: "ms"))
+                    LabeledContent("抖动", value: metric(store.snapshot.network?.jitter, suffix: "ms"))
+                    LabeledContent("接收丢包", value: metric(store.snapshot.network?.lossIn, suffix: "%"))
+                    LabeledContent("发送丢包", value: metric(store.snapshot.network?.lossOut, suffix: "%"))
+                    if let seconds = store.snapshot.network?.connectedSeconds {
+                        LabeledContent("已连接", value: String(format: "%02d:%02d:%02d", Int(seconds / 3600), Int(seconds / 60 % 60), Int(seconds % 60)))
+                    }
+                }
+            }.navigationTitle("网络质量").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }.presentationDetents([.medium, .large])
+    }
+}
+
+struct PrivilegeKeyView: View {
+    @EnvironmentObject private var store: SessionStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("服务器权限密钥") {
+                    SecureField("输入权限密钥", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("使用密钥") {
+                        let token = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Task {
+                            if await store.perform(["op":"privilege_key", "token":token]) { key = ""; dismiss() }
+                        }
+                    }.disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.busy || !store.snapshot.connected)
+                }
+            }.navigationTitle("使用权限密钥").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }.presentationDetents([.medium])
+    }
+}

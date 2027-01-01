@@ -29,12 +29,18 @@ enum Command {
         label: String,
         address: String,
         password: Option<String>,
+        default_channel: Option<String>,
+        channel_password: Option<String>,
+        identity_id: Option<String>,
     },
     Edit {
         id: String,
         label: String,
         address: String,
         password: Option<String>,
+        default_channel: Option<String>,
+        channel_password: Option<String>,
+        identity_id: Option<String>,
     },
     Remove {
         id: String,
@@ -44,8 +50,17 @@ enum Command {
         nickname: String,
         password: Option<String>,
         channel_password: Option<String>,
+        #[serde(default)]
+        skip_default_channel: bool,
     },
     Disconnect,
+    IdentityCreate { nickname: String },
+    IdentityRename { id: String, nickname: String },
+    IdentityActivate { id: String },
+    IdentityDelete { id: String },
+    ChannelDescription { channel_id: u64 },
+    PrivilegeKey { token: String },
+    MicTest { enabled: bool },
     Move {
         client_id: i32,
         channel_id: u64,
@@ -151,16 +166,23 @@ fn run(command: Command) -> Result<Value, String> {
                 };
                 let servers: Vec<_> = s.servers.iter().map(|x| json!({
                     "id": x.id, "label": x.label, "host": x.host, "port": x.port,
-                    "explicit_port": x.explicit_port, "has_password": x.has_server_password()
+                    "explicit_port": x.explicit_port, "has_password": x.has_server_password(),
+                    "default_channel": x.default_channel, "has_channel_password": x.has_default_channel_password(),
+                    "identity_id": x.identity_id
                 })).collect();
                 let channels: Vec<_> = s.channels.iter().map(|x| json!({
                     "id": x.id, "parent_id": x.parent_id, "name": x.name, "order": x.order,
-                    "password_protected": x.password_protected.unwrap_or(false), "icon_id": x.icon_id
+                    "password_protected": x.password_protected.unwrap_or(false), "icon_id": x.icon_id,
+                    "max_clients": x.max_clients, "max_clients_limited": x.max_clients_limited
                 })).collect();
                 let clients: Vec<_> = s.clients.iter().map(|x| json!({
                     "id": x.id, "nickname": x.nickname, "uid": x.uid, "channel_id": x.channel_id,
                     "input_muted": x.input_muted.unwrap_or(false), "output_muted": x.output_muted.unwrap_or(false),
-                    "away": x.away.unwrap_or(false)
+                    "away": x.away.unwrap_or(false), "away_message": x.away_message,
+                    "country": x.country, "is_recording": x.is_recording.unwrap_or(false),
+                    "is_priority_speaker": x.is_priority_speaker.unwrap_or(false), "is_streaming": x.is_streaming,
+                    "client_type": x.client_type, "app_name": x.app_name, "app_version": x.app_version,
+                    "talk_power": x.talk_power, "server_groups": x.server_groups, "channel_group_id": x.channel_group_id
                 })).collect();
                 let messages: Vec<_> = s.messages.iter().enumerate().map(|(i,x)| json!({
                     "id": format!("{}:{}:{}:{}", s.connection_epoch, x.at, x.seq, i),
@@ -168,6 +190,16 @@ fn run(command: Command) -> Result<Value, String> {
                     "target_id": x.target_id, "peer_uid": x.peer_uid, "from_self": x.from_self, "at": x.at
                 })).collect();
                 let audio = SettingsManager::with(|x| x.audio.clone())?;
+                let identities: Vec<_> = s.identities.identities.iter().map(|x| json!({
+                    "id": x.id, "nickname": x.nickname, "security_level": x.security_level, "corrupted": x.corrupted
+                })).collect();
+                let member_audio: Vec<_> = s.member_audio.iter().map(|x| json!({
+                    "uid": x.uid, "volume_offset_percent": x.volume_offset_percent, "muted": x.muted
+                })).collect();
+                let network = s.network.as_ref().map(|n| json!({
+                    "ping": n.round_trip_ms, "jitter": n.jitter_ms, "loss_in": n.loss_in_percent,
+                    "loss_out": n.loss_out_percent, "connected_seconds": n.connected_seconds
+                }));
                 return Ok(json!({
                     "state": state, "client_id": client_id, "channel_id": channel_id,
                     "active_server_id": s.active_server_id, "connection_epoch": s.connection_epoch, "servers": servers, "channels": channels,
@@ -176,7 +208,10 @@ fn run(command: Command) -> Result<Value, String> {
                     "ptt_mode": s.voice.ptt_mode, "ptt_active": s.voice.ptt_active,
                     "input_ready": s.voice.input_ready, "output_ready": s.voice.output_ready,
                     "noise": audio.noise_suppression, "gain": s.voice.mic_gain_db,
-                    "ping": s.network.and_then(|n| n.round_trip_ms), "secrets_locked": s.secrets_locked
+                    "ping": s.network.as_ref().and_then(|n| n.round_trip_ms), "network": network, "secrets_locked": s.secrets_locked,
+                    "identities": identities, "active_identity_id": s.identities.active_identity_id,
+                    "identities_locked": s.identities.locked, "member_audio": member_audio,
+                    "testing_mic": s.voice.testing_mic
                 }));
             }
             Command::ChannelIcon { icon_id, server_id, connection_epoch } => {
@@ -199,21 +234,30 @@ fn run(command: Command) -> Result<Value, String> {
                 }
                 return Ok(json!(bytes));
             }
-            Command::Add { label, address, password } => {
-                let mut options = session::ServerProfileOptions::default();
+            Command::Add { label, address, password, default_channel, channel_password, identity_id } => {
+                let mut options = session::ServerProfileOptions { default_channel, identity_id, ..Default::default() };
+                if let Some(p) = channel_password.filter(|p| !p.is_empty()) { options.default_channel_password = session::SecretUpdate::Set(p); }
                 if let Some(p) = password.filter(|p| !p.is_empty()) { options.server_password = session::SecretUpdate::Set(p); }
                 call!(h.register_server_with_options(label, address, options));
             }
-            Command::Edit { id, label, address, password } => {
-                let mut options = session::ServerProfileOptions::default();
+            Command::Edit { id, label, address, password, default_channel, channel_password, identity_id } => {
+                let mut options = session::ServerProfileOptions { default_channel, identity_id, ..Default::default() };
+                if let Some(p) = channel_password { options.default_channel_password = if p.is_empty() { session::SecretUpdate::Clear } else { session::SecretUpdate::Set(p) }; }
                 if let Some(p) = password { options.server_password = if p.is_empty() { session::SecretUpdate::Clear } else { session::SecretUpdate::Set(p) }; }
                 call!(h.update_server_with_options(id, label, address, options));
             }
             Command::Remove { id } => { call!(h.remove_server(id)); }
-            Command::Connect { id, nickname, password, channel_password } => {
-                call!(h.connect_with_options(id, nickname, ConnectAuthOptions { server_password: password, default_channel_password: channel_password, ..Default::default() }));
+            Command::Connect { id, nickname, password, channel_password, skip_default_channel } => {
+                call!(h.connect_with_options(id, nickname, ConnectAuthOptions { server_password: password, default_channel_password: channel_password, skip_default_channel, ..Default::default() }));
             }
             Command::Disconnect => { call!(h.disconnect()); }
+            Command::IdentityCreate { nickname } => { call!(h.create_identity(nickname, false)); }
+            Command::IdentityRename { id, nickname } => { call!(h.rename_identity(id, nickname)); }
+            Command::IdentityActivate { id } => { call!(h.set_active_identity(id)); }
+            Command::IdentityDelete { id } => { call!(h.delete_identity(id)); }
+            Command::ChannelDescription { channel_id } => { return Ok(json!(call!(h.channel_description(channel_id)))); }
+            Command::PrivilegeKey { token } => { call!(h.use_privilege_key(token)); }
+            Command::MicTest { enabled } => { call!(h.set_mic_test(enabled, None)); }
             Command::Move { client_id, channel_id, password } => { call!(h.move_to_channel(client_id, channel_id, password)); }
             Command::Text { target_mode, target_id, message } => { call!(h.send_text(target_mode, target_id, message)); }
             Command::Mute { enabled } => { call!(h.set_muted(enabled)); }

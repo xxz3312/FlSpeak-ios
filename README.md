@@ -57,8 +57,9 @@ See [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases) for relea
 ### Features
 
 - Native SwiftUI for iPhone and iPad, light and dark UI, and app-icon appearance variants.
-- Saved servers, connections and automatic reconnection, channel trees, password-protected channels and custom channel icons.
-- Real-time voice, push-to-talk, mute, deafen, local member volume, channel/server chat and private messages.
+- Saved servers, default channels, per-server identities, password-protected channels, automatic reconnection, channel trees and custom channel icons.
+- Identity creation, activation, renaming and deletion; server privilege-key redemption; channel descriptions and live network statistics.
+- Real-time voice, push-to-talk, mute, deafen, persistent local member audio settings, microphone loopback testing, channel/server chat, private messages and search within loaded chat history.
 - DeepFilterNet3 real-time AI noise suppression via Core ML, with a CPU and Neural Engine compute policy and CPU fallback; actual hardware scheduling is determined by Core ML.
 - Shared upstream Rust protocol and audio core, with no Flutter / Dart runtime.
 

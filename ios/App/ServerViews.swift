@@ -7,6 +7,8 @@ struct ServerListView: View {
     @State private var removing: ServerProfile?
     @State private var login: ServerProfile?
     @State private var password = ""
+    @State private var channelPassword = ""
+    @State private var skipDefaultChannel = false
 
     var body: some View {
         NavigationStack {
@@ -39,7 +41,7 @@ struct ServerListView: View {
                     ForEach(store.snapshot.servers) { server in
                         Button {
                             if server.id == store.snapshot.activeServerId { store.tab = .channels }
-                            else { password = ""; login = server }
+                            else { password = ""; channelPassword = ""; skipDefaultChannel = false; login = server }
                         } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: "server.rack")
@@ -48,6 +50,7 @@ struct ServerListView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(server.label).font(.headline)
                                     Text(server.address).font(.subheadline).foregroundStyle(.secondary)
+                                    if let channel = server.defaultChannel { Label(channel, systemImage: "speaker.wave.2").font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
                                 if server.hasPassword { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary) }
@@ -80,10 +83,21 @@ struct ServerListView: View {
                             TextField("昵称", text: $store.nickname).textInputAutocapitalization(.never)
                             SecureField(server.hasPassword ? "服务器密码（留空使用已保存密码）" : "服务器密码（可选）", text: $password)
                         }
+                        if let channel = server.defaultChannel {
+                            Section("默认频道") {
+                                Toggle("跳过默认频道", isOn: $skipDefaultChannel)
+                                if !skipDefaultChannel {
+                                    LabeledContent("频道", value: channel)
+                                    SecureField(server.hasChannelPassword ? "留空使用已保存密码" : "频道密码（可选）", text: $channelPassword)
+                                }
+                            }
+                        }
                         Button {
                             let pw = password.isEmpty ? nil : password
+                            let cp = channelPassword.isEmpty ? nil : channelPassword
+                            let skip = skipDefaultChannel
                             login = nil
-                            Task { await store.connect(server, password: pw) }
+                            Task { await store.connect(server, password: pw, channelPassword: cp, skipDefaultChannel: skip) }
                         } label: { Label("连接", systemImage: "arrow.right.circle.fill").frame(maxWidth: .infinity) }
                         .disabled(store.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.busy)
                     }
@@ -106,6 +120,10 @@ struct ServerEditor: View {
     @State private var address = ""
     @State private var password = ""
     @State private var replacePassword = false
+    @State private var defaultChannel = ""
+    @State private var channelPassword = ""
+    @State private var replaceChannelPassword = false
+    @State private var identityId = ""
     var body: some View {
         NavigationStack {
             Form {
@@ -114,10 +132,29 @@ struct ServerEditor: View {
                     TextField("地址，例如 ts.example.com", text: $address)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 }
+                Section("连接选项") {
+                    TextField("默认频道名称、路径或 ID", text: $defaultChannel).autocorrectionDisabled()
+                    if store.snapshot.active, let channel = store.snapshot.currentChannel {
+                        Button("使用当前频道") { defaultChannel = String(channel.id) }
+                    }
+                    Picker("身份", selection: $identityId) {
+                        Text("跟随当前身份").tag("")
+                        ForEach(store.snapshot.identities.filter { !$0.corrupted || $0.id == identityId }) { identity in
+                            Text(identity.nickname).tag(identity.id)
+                        }
+                        if !identityId.isEmpty && !store.snapshot.identities.contains(where: { $0.id == identityId }) {
+                            Text("身份不可用").tag(identityId)
+                        }
+                    }.disabled(store.snapshot.identitiesLocked)
+                }
                 Section("凭据") {
                     if server != nil { Toggle("修改已保存的密码", isOn: $replacePassword) }
                     if server == nil || replacePassword {
                         SecureField("服务器密码（可选）", text: $password)
+                    }
+                    if server?.hasChannelPassword == true { Toggle("修改已保存的频道密码", isOn: $replaceChannelPassword) }
+                    if server?.hasChannelPassword != true || replaceChannelPassword {
+                        SecureField("默认频道密码（可选）", text: $channelPassword)
                     }
                 }
             }
@@ -128,13 +165,19 @@ struct ServerEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         var command: [String:Any] = ["op":server == nil ? "add" : "edit", "label":label.trimmingCharacters(in: .whitespacesAndNewlines), "address":address.trimmingCharacters(in: .whitespacesAndNewlines)]
+                        command["default_channel"] = defaultChannel.trimmingCharacters(in: .whitespacesAndNewlines)
+                        command["identity_id"] = identityId
+                        if server?.hasChannelPassword != true || replaceChannelPassword { command["channel_password"] = channelPassword }
                         if let server { command["id"] = server.id }
                         if server == nil || replacePassword { command["password"] = password }
                         Task { if await store.perform(command) { dismiss() } }
                     }.disabled(label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.busy)
                 }
             }
-            .onAppear { label = server?.label ?? ""; address = server?.address ?? "" }
+            .onAppear {
+                label = server?.label ?? ""; address = server?.address ?? ""
+                defaultChannel = server?.defaultChannel ?? ""; identityId = server?.identityId ?? ""
+            }
         }
     }
 }

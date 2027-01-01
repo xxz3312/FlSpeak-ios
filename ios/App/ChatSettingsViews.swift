@@ -5,11 +5,23 @@ import UIKit
 struct ChatView: View {
     @EnvironmentObject private var store: SessionStore
     @State private var draft = ""
+    @State private var search = ""
+    private var filteredMessages: [ChatMessage] {
+        guard !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return store.visibleMessages }
+        return store.visibleMessages.filter { $0.message.localizedCaseInsensitiveContains(search) || $0.from.localizedCaseInsensitiveContains(search) }
+    }
+    private var offlinePeers: [String] {
+        let online = Set(store.snapshot.clients.map(\.uid))
+        return Set(store.snapshot.messages.filter { $0.targetMode == 1 && !$0.peerUid.isEmpty }.map(\.peerUid)).subtracting(online).sorted()
+    }
+    private func peerName(_ uid: String) -> String {
+        store.snapshot.clients.first { $0.uid == uid }?.nickname ?? store.snapshot.messages.last { $0.peerUid == uid && !$0.fromSelf }?.from ?? "离线成员"
+    }
     private var title: String {
         switch store.chatScope {
         case .channel: return store.snapshot.currentChannel?.name ?? "频道聊天"
         case .server: return "服务器聊天"
-        case .direct(let uid): return store.snapshot.clients.first { $0.uid == uid }?.nickname ?? "私聊"
+        case .direct(let uid): return peerName(uid)
         }
     }
     var body: some View {
@@ -19,20 +31,20 @@ struct ChatView: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 14) {
-                                if store.visibleMessages.isEmpty {
-                                    ContentUnavailableView("暂无消息", systemImage: "bubble.left")
+                                if filteredMessages.isEmpty {
+                                    ContentUnavailableView(search.isEmpty ? "暂无消息" : "未找到匹配消息", systemImage: "bubble.left")
                                         .padding(.top, 36)
                                 }
-                                ForEach(store.visibleMessages) { message in MessageBubble(message: message).id(message.id) }
+                                ForEach(filteredMessages) { message in MessageBubble(message: message).id(message.id) }
                                 Color.clear.frame(height: 1).id("bottom")
                             }.padding(16)
                         }
                         .defaultScrollAnchor(.bottom)
                         .scrollDismissesKeyboard(.interactively)
                         .onChange(of: store.visibleMessages.last?.id) { _, _ in
-                            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            if search.isEmpty { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
                         }
-                        .onChange(of: store.chatScope) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+                        .onChange(of: store.chatScope) { _, _ in search = ""; proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                     Divider()
                     HStack(alignment: .bottom, spacing: 10) {
@@ -48,6 +60,7 @@ struct ChatView: View {
                     }.padding(12)
                 }
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $search, prompt: "搜索当前会话消息")
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
@@ -56,6 +69,13 @@ struct ChatView: View {
                             Section("私聊") {
                                 ForEach(store.snapshot.clients.filter { $0.id != store.snapshot.clientId && !$0.uid.isEmpty }) { member in
                                     Button(member.nickname) { store.chatScope = .direct(member.uid) }
+                                }
+                            }
+                            if !offlinePeers.isEmpty {
+                                Section("离线私聊记录") {
+                                    ForEach(offlinePeers, id: \.self) { uid in
+                                        Button(peerName(uid)) { store.chatScope = .direct(uid) }
+                                    }
                                 }
                             }
                         } label: { Label("选择会话", systemImage: "ellipsis.circle") }
@@ -104,6 +124,9 @@ struct SettingsView: View {
                 Section("个人资料") {
                     TextField("昵称", text: $store.nickname)
                         .onChange(of: store.nickname) { _, name in UserDefaults.standard.set(name, forKey: "nickname") }
+                    NavigationLink { IdentitySettingsView() } label: {
+                        LabeledContent("身份管理", value: store.snapshot.identities.first { $0.id == store.snapshot.activeIdentityId }?.nickname ?? "")
+                    }
                 }
                 Section("语音") {
                     Toggle("按键发言", isOn: Binding(get: { store.snapshot.pttMode }, set: { value in
@@ -112,6 +135,12 @@ struct SettingsView: View {
                     Toggle("AI 降噪", isOn: Binding(get: { store.snapshot.noise }, set: { value in
                         Task { await store.perform(["op":"noise","enabled":value]) }
                     })).disabled(!store.ready || store.busy)
+                    Button {
+                        Task { await store.perform(["op":"mic_test", "enabled":!store.snapshot.testingMic]) }
+                    } label: {
+                        Label(store.snapshot.testingMic ? "停止麦克风测试" : "开始麦克风测试", systemImage: store.snapshot.testingMic ? "stop.circle" : "mic.badge.plus")
+                    }.disabled(!store.snapshot.connected || !store.permission || store.busy)
+                    if store.snapshot.testingMic { Text("本地回环试听，测试期间不会向服务器发送语音。建议使用耳机。").font(.caption).foregroundStyle(.secondary) }
                     VStack(alignment: .leading) {
                         HStack {
                             Text("麦克风增益")
@@ -152,7 +181,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.7").foregroundStyle(.secondary)
+                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—").foregroundStyle(.secondary)
                     }
                     if let url = URL(string: "https://github.com/xxz3312/FlSpeak-ios") { Link("FlSpeak iOS 源代码", destination: url) }
                     if let url = URL(string: "https://github.com/Dr1mH4X/FlSpeak") { Link("上游项目 · AGPL-3.0", destination: url) }
@@ -160,6 +189,9 @@ struct SettingsView: View {
                 }
             }.navigationTitle("设置")
                 .onAppear { gain = Double(store.snapshot.gain) }
+                .onDisappear {
+                    if store.snapshot.testingMic { Task { await store.perform(["op":"mic_test", "enabled":false], exclusive: false) } }
+                }
                 .onChange(of: store.snapshot.gain) { _, value in gain = Double(value) }
         }
     }
@@ -173,4 +205,80 @@ struct RoutePicker: UIViewRepresentable {
         return picker
     }
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+struct IdentitySettingsView: View {
+    @EnvironmentObject private var store: SessionStore
+    @State private var editor: IdentityProfile?
+    @State private var creating = false
+    @State private var removing: IdentityProfile?
+    var body: some View {
+        List {
+            if store.snapshot.identitiesLocked {
+                Label("身份存储已锁定，请检查钥匙串。", systemImage: "lock.fill").foregroundStyle(.orange)
+            }
+            Section {
+                ForEach(store.snapshot.identities) { identity in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(identity.nickname).font(.headline)
+                            Text(identity.corrupted ? "身份损坏" : "安全等级 \(identity.securityLevel)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if identity.id == store.snapshot.activeIdentityId {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint).accessibilityLabel("当前身份")
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button("设为当前身份", systemImage: "checkmark.circle") {
+                            Task { await store.perform(["op":"identity_activate", "id":identity.id]) }
+                        }.disabled(identity.corrupted || identity.id == store.snapshot.activeIdentityId || store.snapshot.active || store.snapshot.identitiesLocked)
+                        Button("重命名", systemImage: "pencil") { editor = identity }
+                            .disabled(store.snapshot.active || store.snapshot.identitiesLocked)
+                        Button("删除", systemImage: "trash", role: .destructive) { removing = identity }
+                            .disabled(store.snapshot.active || store.snapshot.identities.count <= 1 || store.snapshot.identitiesLocked)
+                    }
+                }
+            } footer: {
+                Text("长按身份可设为当前身份、重命名或删除。连接服务器时也可指定身份。")
+            }
+            Button("创建身份", systemImage: "plus") { creating = true }
+                .disabled(store.snapshot.active || store.snapshot.identitiesLocked || store.busy || !store.ready)
+        }
+        .navigationTitle("身份管理")
+        .sheet(isPresented: $creating) { IdentityEditor(identity: nil) }
+        .sheet(item: $editor) { IdentityEditor(identity: $0) }
+        .confirmationDialog("删除身份？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                guard let id = removing?.id else { return }
+                removing = nil
+                Task { await store.perform(["op":"identity_delete", "id":id]) }
+            }
+        } message: { Text("删除后可能失去该身份在服务器上的权限，无法恢复。") }
+    }
+}
+
+struct IdentityEditor: View {
+    @EnvironmentObject private var store: SessionStore
+    @Environment(\.dismiss) private var dismiss
+    let identity: IdentityProfile?
+    @State private var name = ""
+    var body: some View {
+        NavigationStack {
+            Form { TextField("身份昵称", text: $name) }
+                .navigationTitle(identity == nil ? "创建身份" : "重命名身份")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            var command: [String: Any] = ["op":identity == nil ? "identity_create" : "identity_rename", "nickname":name.trimmingCharacters(in: .whitespacesAndNewlines)]
+                            if let identity { command["id"] = identity.id }
+                            Task { if await store.perform(command) { dismiss() } }
+                        }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.busy || store.snapshot.active)
+                    }
+                }.onAppear { name = identity?.nickname ?? store.nickname }
+        }.presentationDetents([.medium])
+    }
 }

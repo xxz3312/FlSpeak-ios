@@ -7,6 +7,9 @@ struct ServerProfile: Decodable, Identifiable, Equatable {
     let port: UInt16
     let explicitPort: Bool
     let hasPassword: Bool
+    let defaultChannel: String?
+    let hasChannelPassword: Bool
+    let identityId: String?
     var address: String {
         guard explicitPort else { return host }
         return host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
@@ -20,6 +23,8 @@ struct VoiceChannel: Decodable, Identifiable, Equatable {
     let order: UInt64?
     let passwordProtected: Bool
     let iconId: UInt32?
+    let maxClients: UInt16?
+    let maxClientsLimited: Bool?
 }
 struct Member: Decodable, Identifiable, Equatable {
     let id: Int32
@@ -29,6 +34,35 @@ struct Member: Decodable, Identifiable, Equatable {
     let inputMuted: Bool
     let outputMuted: Bool
     let away: Bool
+    let awayMessage: String?
+    let country: String?
+    let isRecording: Bool
+    let isPrioritySpeaker: Bool
+    let isStreaming: Bool
+    let clientType: String
+    let appName: String?
+    let appVersion: String?
+    let talkPower: Int32
+    let serverGroups: [UInt64]
+    let channelGroupId: UInt64?
+}
+struct IdentityProfile: Decodable, Identifiable, Equatable {
+    let id: String
+    let nickname: String
+    let securityLevel: Int
+    let corrupted: Bool
+}
+struct MemberAudioSetting: Decodable, Equatable {
+    let uid: String
+    let volumeOffsetPercent: Int
+    let muted: Bool
+}
+struct NetworkInfo: Decodable, Equatable {
+    let ping: Double?
+    let jitter: Double?
+    let lossIn: Double?
+    let lossOut: Double?
+    let connectedSeconds: UInt64
 }
 struct ChatMessage: Decodable, Identifiable, Equatable {
     let id: String
@@ -63,6 +97,12 @@ struct Snapshot: Decodable, Equatable {
     var gain = 0
     var ping: Double?
     var secretsLocked = false
+    var network: NetworkInfo?
+    var identities: [IdentityProfile] = []
+    var activeIdentityId = ""
+    var identitiesLocked = false
+    var memberAudio: [MemberAudioSetting] = []
+    var testingMic = false
 
     var connected: Bool { state == "connected" }
     var active: Bool { state != "disconnected" }

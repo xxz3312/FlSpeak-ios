@@ -136,7 +136,7 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    func connect(_ server: ServerProfile, password: String? = nil) async {
+    func connect(_ server: ServerProfile, password: String? = nil, channelPassword: String? = nil, skipDefaultChannel: Bool = false) async {
         guard ready, !busy else { return }
         let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { error = "请输入昵称"; return }
@@ -152,11 +152,14 @@ final class SessionStore: ObservableObject {
         tab = .channels
         var command: [String: Any] = ["op": "connect", "id": server.id, "nickname": name]
         if let password { command["password"] = password }
+        if let channelPassword { command["channel_password"] = channelPassword }
+        command["skip_default_channel"] = skipDefaultChannel
         if !(await perform(command)), !snapshot.active { deactivateAudio() }
     }
 
     func disconnect() async {
         setPtt(false)
+        if snapshot.testingMic { await perform(["op":"mic_test", "enabled":false], exclusive: false) }
         if await perform(["op": "disconnect"], exclusive: false) {
             deactivateAudio()
             tab = .servers
@@ -195,6 +198,13 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    func channelDescription(_ channel: VoiceChannel) async throws -> String {
+        let epoch = snapshot.connectionEpoch
+        let data = try await CoreBridge.call(["op":"channel_description", "channel_id":channel.id])
+        guard snapshot.connected, snapshot.connectionEpoch == epoch else { throw BridgeError.rejected("连接已变化") }
+        return try JSONDecoder().decode(String.self, from: data)
+    }
+
     func setPtt(_ pressed: Bool) {
         guard ready else { return }
         let previous = pttTask
@@ -209,6 +219,7 @@ final class SessionStore: ObservableObject {
         if !isForeground { setPtt(false) }
         guard ready else { return }
         Task {
+            if phase != .active && snapshot.testingMic { await perform(["op":"mic_test", "enabled":false], exclusive: false) }
             await perform(["op":"power", "background":phase != .active], exclusive: false)
             if phase == .active { await refresh() }
         }
