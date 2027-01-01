@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart'
         FilledButton,
         IconButton,
         InputDecoration,
+        InputDecorationTheme,
         LinearProgressIndicator,
         TextButton,
         TextField;
@@ -21,45 +22,17 @@ import '../../../theme/app_theme.dart';
 import '../../../widgets/prism.dart';
 import 'settings_section.dart';
 
-String _describeImageHostError(
-  CoreError error,
-  AppLocalizations l10n,
-) => switch (error) {
-  CoreError_InvalidAddress() => l10n.imageHostErrorInvalid,
-  CoreError_BlockedAddress() => l10n.imageHostErrorBlocked,
-  CoreError_Connection() => l10n.imageHostErrorConnection,
-  CoreError_ServerPasswordRequired() => l10n.serverPasswordWrong,
-  CoreError_ChannelPasswordRequired() => l10n.channelPasswordWrong,
-  CoreError_PrivilegeKeyInvalid() => l10n.privilegeKeyInvalid,
-  CoreError_PrivilegeKeyPermissionDenied() => l10n.privilegeKeyPermissionDenied,
-  CoreError_SecretsLocked() => l10n.secretsLockedHint,
-  CoreError_AvatarTooLarge() ||
-  CoreError_AvatarPermissionDenied() ||
-  CoreError_AvatarUnsupportedFormat() ||
-  CoreError_AvatarUnavailable() => l10n.imageHostErrorInternal,
-  CoreError_ImageTooLarge(:final maxBytes) => l10n.chatImageTooLargeWithLimit(
-    formatByteSize(maxBytes),
-  ),
-  CoreError_ImageUnsupportedFormat() => l10n.chatImageUnsupportedFormat,
-  CoreError_ExternalImageConfirmationRequired() =>
-    l10n.chatExternalImageTapToLoad,
-  CoreError_CloudCdkInvalid() => l10n.cloudImageErrorInvalid,
-  CoreError_CloudCdkExpired() => l10n.cloudImageErrorExpired,
-  CoreError_CloudCdkBlocked() => l10n.cloudImageErrorBlocked,
-  CoreError_FileAlreadyExists() => l10n.fileAlreadyExists,
-  CoreError_FileNotFound() => l10n.fileNotFound,
-  CoreError_FilePermissionDenied() => l10n.filePermissionDenied,
-  CoreError_FileQuotaExceeded() => l10n.fileQuotaExceeded,
-  CoreError_FileInvalidPath() => l10n.fileInvalidPath,
-  CoreError_OperationUnsupported() => l10n.fileOperationUnsupported,
-  CoreError_TransferCancelled() => l10n.fileTransferCancelled,
-  CoreError_SoundCueTooLarge(:final maxBytes) => l10n.soundCueTooLarge(
-    formatByteSize(maxBytes),
-  ),
-  CoreError_SoundCueTooLong(:final maxSecs) => l10n.soundCueTooLong(maxSecs),
-  CoreError_SoundCueUnsupportedFormat() => l10n.soundCueUnsupportedFormat,
-  CoreError_Internal() => l10n.imageHostErrorInternal,
-};
+String _describeImageHostError(CoreError error, AppLocalizations l10n) =>
+    switch (error) {
+      CoreError_InvalidAddress() => l10n.imageHostErrorInvalid,
+      CoreError_BlockedAddress() => l10n.imageHostErrorBlocked,
+      CoreError_Connection() ||
+      CoreError_ConnectCancelled() ||
+      CoreError_ConnectRejected() ||
+      CoreError_IdentityUpgradeStarted() => l10n.imageHostErrorConnection,
+      CoreError_Internal() => l10n.imageHostErrorInternal,
+      _ => describeCoreError(error, l10n),
+    };
 
 bool _isInlineValidationError(CoreError error) => switch (error) {
   CoreError_InvalidAddress() ||
@@ -70,23 +43,35 @@ bool _isInlineValidationError(CoreError error) => switch (error) {
   _ => false,
 };
 
+enum _CloudQuotaHealth {
+  active,
+  quotaExceeded,
+  dailyIpLimited,
+  expired,
+  blocked,
+}
+
+_CloudQuotaHealth _classifyCloudQuota(CloudImageQuotaView? quota) {
+  if (quota == null) return _CloudQuotaHealth.active;
+  if (quota.status == 'blocked') return _CloudQuotaHealth.blocked;
+  if (quota.status == 'expired') return _CloudQuotaHealth.expired;
+  if (quota.status != 'active') return _CloudQuotaHealth.expired;
+  if (quota.monthlyQuotaBytes > 0 &&
+      quota.usedBytes >= quota.monthlyQuotaBytes) {
+    return _CloudQuotaHealth.quotaExceeded;
+  }
+  if (quota.dailyIpLimit > 0 && quota.dailyIpUsed >= quota.dailyIpLimit) {
+    return _CloudQuotaHealth.dailyIpLimited;
+  }
+  return _CloudQuotaHealth.active;
+}
+
 String _modeLabel(ImageUploadMode mode, AppLocalizations l10n) =>
     switch (mode) {
       ImageUploadMode.tsServer => l10n.imageUploadModeTsServer,
       ImageUploadMode.flspeakCloud => l10n.imageUploadModeCloud,
       ImageUploadMode.customHttpPut => l10n.imageUploadModeHttpPut,
     };
-
-String _formatEpochDate(int epochSeconds) {
-  final date = DateTime.fromMillisecondsSinceEpoch(
-    epochSeconds * 1000,
-    isUtc: true,
-  ).toLocal();
-  final year = date.year.toString().padLeft(4, '0');
-  final month = date.month.toString().padLeft(2, '0');
-  final day = date.day.toString().padLeft(2, '0');
-  return '$year-$month-$day';
-}
 
 /// 二级「图片上传」设置页面：通过弹出选项切换上传方式，按当前方式动态展示对应配置区。
 class ImageHostSettingsView extends ConsumerStatefulWidget {
@@ -575,38 +560,58 @@ class _ImageHostSettingsViewState extends ConsumerState<ImageHostSettingsView> {
         ],
       );
 
-  Widget _buildCloudQuotaCard(BuildContext context, AppLocalizations l10n) {
+  void _openSponsorPage(BuildContext context) {
+    final url = flspeakSponsorUrlForLocale(Localizations.localeOf(context));
+    unawaited(ref.read(externalUrlOpenerProvider)(url));
+  }
+
+  Widget _buildCloudQuotaCard(
+    BuildContext context,
+    AppLocalizations l10n,
+    _CloudQuotaHealth health,
+  ) {
     final scheme = context.scheme;
+    final prismScheme = PrismTheme.of(context).colorScheme;
     final texts = context.texts;
     final quota = _quota;
-    final (statusLabel, chipColor, chipForeground) = switch (quota?.status) {
-      'active' => (
+    final (statusLabel, chipColor, chipForeground) = switch (health) {
+      _CloudQuotaHealth.active => (
         l10n.cloudImageStatusActive,
         scheme.primaryContainer,
         scheme.onPrimaryContainer,
       ),
-      'expired' => (
-        l10n.cloudImageStatusExpired,
-        scheme.tertiaryContainer,
-        scheme.onTertiaryContainer,
+      _CloudQuotaHealth.quotaExceeded => (
+        l10n.cloudImageStatusQuotaExceeded,
+        prismScheme.warningContainer,
+        prismScheme.onWarningContainer,
       ),
-      'blocked' => (
+      _CloudQuotaHealth.dailyIpLimited => (
+        l10n.cloudImageStatusDailyIpLimit,
+        prismScheme.warningContainer,
+        prismScheme.onWarningContainer,
+      ),
+      _CloudQuotaHealth.expired => (
+        l10n.cloudImageStatusExpired,
+        prismScheme.warningContainer,
+        prismScheme.onWarningContainer,
+      ),
+      _CloudQuotaHealth.blocked => (
         l10n.cloudImageStatusBlocked,
-        scheme.errorContainer,
-        scheme.onErrorContainer,
-      ),
-      _ => (
-        l10n.cloudImageStatusExpired,
-        scheme.surfaceContainerHighest,
-        scheme.onSurfaceVariant,
+        prismScheme.errorContainer,
+        prismScheme.onErrorContainer,
       ),
     };
     final total = quota?.monthlyQuotaBytes ?? 0;
     final used = quota?.usedBytes ?? 0;
     final remaining = math.max(0, total - used);
     final progress = total > 0 ? (used / total).clamp(0.0, 1.0) : 0.0;
+    final needsAttention = quota != null && health != _CloudQuotaHealth.active;
+    final isSharedWall =
+        health == _CloudQuotaHealth.quotaExceeded ||
+        health == _CloudQuotaHealth.dailyIpLimited;
 
     return SurfaceCard(
+      key: const ValueKey('image-host-cloud-quota-card'),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -641,7 +646,7 @@ class _ImageHostSettingsViewState extends ConsumerState<ImageHostSettingsView> {
                             if (quota != null && quota.expiresAt > 0)
                               Text(
                                 l10n.cloudImageExpiresAt(
-                                  _formatEpochDate(quota.expiresAt),
+                                  formatLocalEpochDate(quota.expiresAt),
                                 ),
                                 key: const ValueKey('image-host-cloud-expires'),
                                 style: texts.bodySmall?.copyWith(
@@ -697,15 +702,58 @@ class _ImageHostSettingsViewState extends ConsumerState<ImageHostSettingsView> {
                   ),
                 ],
               ),
-              if (quota.periodResetsAt > 0) ...[
+              if (quota.periodResetsAt > 0 || quota.dailyIpLimit > 0) ...[
                 const SizedBox(height: 4),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    if (quota.periodResetsAt > 0)
+                      Text(
+                        l10n.cloudImageQuotaResetsAt(
+                          formatLocalEpochDateTime(quota.periodResetsAt),
+                        ),
+                        key: const ValueKey('image-host-cloud-resets'),
+                        style: texts.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    if (quota.dailyIpLimit > 0)
+                      Text(
+                        l10n.cloudImageDailyDevices(
+                          quota.dailyIpUsed,
+                          quota.dailyIpLimit,
+                        ),
+                        key: const ValueKey('image-host-cloud-daily-ips'),
+                        style: texts.labelSmall?.copyWith(
+                          color: health == _CloudQuotaHealth.dailyIpLimited
+                              ? prismScheme.onWarningContainer
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              if (isSharedWall) ...[
+                const SizedBox(height: 10),
                 Text(
-                  l10n.cloudImageQuotaResetsAt(
-                    _formatEpochDate(quota.periodResetsAt),
-                  ),
-                  key: const ValueKey('image-host-cloud-resets'),
-                  style: texts.labelSmall?.copyWith(
+                  l10n.cloudImageSharedCodeHint,
+                  key: const ValueKey('image-host-cloud-shared-hint'),
+                  style: texts.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              if (needsAttention) ...[
+                const SizedBox(height: 12),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ElasticButton(
+                    child: FilledButton(
+                      key: const ValueKey('image-host-cloud-cta'),
+                      onPressed: _busy ? null : () => _openSponsorPage(context),
+                      child: Text(l10n.cloudImageGetCode),
+                    ),
                   ),
                 ),
               ],
@@ -733,23 +781,25 @@ class _ImageHostSettingsViewState extends ConsumerState<ImageHostSettingsView> {
     final hasTextOrSaved =
         _cloudCdk.text.isNotEmpty ||
         (_savedCloudCdk != null && _savedCloudCdk!.isNotEmpty);
+    final hasQuotaCard = _quotaLoading || _quota != null || _quotaError != null;
+    final health = _classifyCloudQuota(_quota);
+    final showCardCta = _quota != null && health != _CloudQuotaHealth.active;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ListHeader(
           key: const ValueKey('image-host-cloud-header'),
           title: l10n.imageUploadModeCloud,
-          trailing: TextButton(
-            key: const ValueKey('image-host-cloud-get-code'),
-            onPressed: _busy
-                ? null
-                : () => unawaited(
-                    ref.read(externalUrlOpenerProvider)(flspeakSponsorUrl),
-                  ),
-            child: Text(l10n.cloudImageGetCode),
-          ),
+          trailing: showCardCta
+              ? null
+              : TextButton(
+                  key: const ValueKey('image-host-cloud-get-code'),
+                  onPressed: _busy ? null : () => _openSponsorPage(context),
+                  child: Text(l10n.cloudImageGetCode),
+                ),
         ),
         SurfaceCard(
+          key: const ValueKey('image-host-cloud-cdk-card'),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -762,21 +812,23 @@ class _ImageHostSettingsViewState extends ConsumerState<ImageHostSettingsView> {
                   listenable: _cloudCdkFocus,
                   builder: (context, _) {
                     final prismScheme = PrismTheme.of(context).colorScheme;
+                    final inputTheme = InputDecorationTheme.of(context);
                     final focused = _cloudCdkFocus.hasFocus && !_busy;
                     final hasError = _error != null;
-                    final borderColor = hasError
-                        ? prismScheme.error
-                        : focused
-                        ? prismScheme.primary
-                        : prismScheme.outline;
+                    final activeBorder = hasError
+                        ? (focused
+                              ? inputTheme.focusedErrorBorder
+                              : inputTheme.errorBorder)
+                        : (focused
+                              ? inputTheme.focusedBorder
+                              : inputTheme.enabledBorder ?? inputTheme.border);
                     return DecoratedBox(
                       decoration: ShapeDecoration(
-                        color: prismScheme.surfaceContainer,
+                        color:
+                            inputTheme.fillColor ??
+                            inputFieldFillColor(prismScheme),
                         shape: AppShape.md.copyWith(
-                          side: BorderSide(
-                            color: borderColor,
-                            width: focused ? 2 : 1,
-                          ),
+                          side: activeBorder?.borderSide ?? BorderSide.none,
                         ),
                       ),
                       child: Row(
@@ -876,9 +928,9 @@ class _ImageHostSettingsViewState extends ConsumerState<ImageHostSettingsView> {
             ),
           ),
         ),
-        if (_quotaLoading || _quota != null || _quotaError != null) ...[
+        if (hasQuotaCard) ...[
           const SizedBox(height: 12),
-          _buildCloudQuotaCard(context, l10n),
+          _buildCloudQuotaCard(context, l10n, health),
         ],
       ],
     );

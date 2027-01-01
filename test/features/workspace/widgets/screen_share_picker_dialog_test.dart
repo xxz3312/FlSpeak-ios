@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'package:flspeak/core/models.dart';
+import 'package:flspeak/core/notices.dart';
 import 'package:flspeak/core/platform/android_audio_permission.dart';
 import 'package:flspeak/core/platform/android_session_service.dart';
 import 'package:flspeak/core/providers.dart';
@@ -265,24 +266,61 @@ class _FakeBindings extends WebRtcBindings {
 }
 
 class _ConnectedSession extends SessionController {
+  _ConnectedSession({this.screenShareSupported = true, this.initialState});
+
+  final bool screenShareSupported;
+  final CoreSessionState? initialState;
+  int stopScreenShareCalls = 0;
+
   @override
-  SessionView build() => const SessionView(
-    state: CoreSessionState.connected(clientId: 1, channelId: 5),
+  SessionView build() => SessionView(
+    state:
+        initialState ??
+        CoreSessionState.connected(
+          clientId: 1,
+          channelId: 5,
+          screenShareSupported: screenShareSupported,
+        ),
     activeServerId: 'test',
     connectionEpoch: 1,
   );
+
+  @override
+  Future<void> stopScreenShare() async {
+    stopScreenShareCalls++;
+  }
+}
+
+class _ActiveStreamPublisher extends StreamPublisherController {
+  @override
+  StreamPublisherState build() => const StreamPublisherState(isSharing: true);
 }
 
 class _PickerTrigger extends ConsumerWidget {
-  const _PickerTrigger();
+  const _PickerTrigger({this.onPickerResult});
+
+  final ValueChanged<bool>? onPickerResult;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Center(
-      child: FilledButton(
-        key: const ValueKey('open-screen-share-picker'),
-        onPressed: () => showScreenSharePickerAndStart(context, ref),
-        child: const Text('Open'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FilledButton(
+            key: const ValueKey('open-screen-share-picker'),
+            onPressed: () async {
+              final started = await showScreenSharePickerAndStart(context, ref);
+              onPickerResult?.call(started);
+            },
+            child: const Text('Open'),
+          ),
+          FilledButton(
+            key: const ValueKey('toggle-screen-share'),
+            onPressed: () => toggleScreenShare(context, ref),
+            child: const Text('Toggle'),
+          ),
+        ],
       ),
     );
   }
@@ -294,6 +332,10 @@ Future<ProviderContainer> _mountPickerHost(
   required _FakeBindings bindings,
   _FakeMicPermission? micPermission,
   bool isAndroid = false,
+  bool screenShareSupported = true,
+  CoreSessionState? initialState,
+  bool initiallySharing = false,
+  ValueChanged<bool>? onPickerResult,
   Locale locale = const Locale('zh'),
   Brightness brightness = Brightness.light,
   Size size = const Size(1000, 800),
@@ -313,7 +355,14 @@ Future<ProviderContainer> _mountPickerHost(
       microphonePermissionProvider.overrideWithValue(
         micPermission ?? _FakeMicPermission(),
       ),
-      sessionViewProvider.overrideWith(_ConnectedSession.new),
+      sessionViewProvider.overrideWith(
+        () => _ConnectedSession(
+          screenShareSupported: screenShareSupported,
+          initialState: initialState,
+        ),
+      ),
+      if (initiallySharing)
+        streamPublisherProvider.overrideWith(_ActiveStreamPublisher.new),
     ],
   );
   addTearDown(container.dispose);
@@ -328,7 +377,7 @@ Future<ProviderContainer> _mountPickerHost(
         supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) =>
             PrismRootScope(brightness: brightness, child: child!),
-        home: const Scaffold(body: _PickerTrigger()),
+        home: Scaffold(body: _PickerTrigger(onPickerResult: onPickerResult)),
       ),
     ),
   );
@@ -647,6 +696,140 @@ void main() {
       });
       expect(core.startedShares, hasLength(1));
       expect(core.startedShares.single.audio, isFalse);
+    },
+  );
+
+  testWidgets(
+    'showScreenSharePickerAndStart and toggleScreenShare block unsupported servers without opening picker or starting capture',
+    (tester) async {
+      // Desktop: returns false, does not open picker or enumerate sources.
+      final desktopCore = _PickerCore();
+      final desktopBindings = _FakeBindings(
+        capabilities: ScreenAudioCapabilities.unsupported,
+      );
+      bool? pickerResult;
+      final desktopContainer = await _mountPickerHost(
+        tester,
+        core: desktopCore,
+        bindings: desktopBindings,
+        screenShareSupported: false,
+        onPickerResult: (value) => pickerResult = value,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('open-screen-share-picker')));
+      await tester.pumpAndSettle();
+
+      expect(pickerResult, isFalse);
+      expect(find.byType(ScreenSharePickerSheet), findsNothing);
+      expect(desktopBindings.desktopSourceRequests, 0);
+      expect(desktopBindings.capturePermissionRequests, 0);
+      expect(desktopBindings.lastDisplayMediaConstraints, isNull);
+      expect(desktopCore.startedShares, isEmpty);
+      final desktopNotices = desktopContainer.read(noticeCenterProvider);
+      expect(desktopNotices, hasLength(1));
+      expect(desktopNotices.single.code, NoticeCode.screenShareUnsupported);
+      expect(desktopNotices.single.tone, NoticeTone.info);
+
+      // toggleScreenShare while inactive delegates to the same guard.
+      await tester.tap(find.byKey(const ValueKey('toggle-screen-share')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ScreenSharePickerSheet), findsNothing);
+      expect(desktopBindings.desktopSourceRequests, 0);
+      expect(desktopCore.startedShares, isEmpty);
+      expect(desktopContainer.read(noticeCenterProvider), hasLength(1));
+      expect(
+        desktopContainer.read(noticeCenterProvider).single.code,
+        NoticeCode.screenShareUnsupported,
+      );
+      expect(
+        desktopContainer.read(noticeCenterProvider).single.tone,
+        NoticeTone.info,
+      );
+
+      // Android: also short-circuits before MediaProjection capture.
+      final androidCore = _PickerCore();
+      final androidBindings = _FakeBindings(
+        capabilities: ScreenAudioCapabilities.unsupported,
+      );
+      pickerResult = null;
+      final androidContainer = await _mountPickerHost(
+        tester,
+        core: androidCore,
+        bindings: androidBindings,
+        isAndroid: true,
+        screenShareSupported: false,
+        onPickerResult: (value) => pickerResult = value,
+        size: const Size(390, 844),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('open-screen-share-picker')));
+      await tester.pumpAndSettle();
+
+      expect(pickerResult, isFalse);
+      expect(find.byType(ScreenSharePickerSheet), findsNothing);
+      expect(androidBindings.desktopSourceRequests, 0);
+      expect(androidBindings.capturePermissionRequests, 0);
+      expect(androidBindings.lastDisplayMediaConstraints, isNull);
+      expect(androidCore.startedShares, isEmpty);
+      final androidNotices = androidContainer.read(noticeCenterProvider);
+      expect(androidNotices, hasLength(1));
+      expect(androidNotices.single.code, NoticeCode.screenShareUnsupported);
+      expect(androidNotices.single.tone, NoticeTone.info);
+
+      // Active share can still be stopped via toggleScreenShare even when unsupported.
+      final activeContainer = await _mountPickerHost(
+        tester,
+        core: _PickerCore(),
+        bindings: _FakeBindings(
+          capabilities: ScreenAudioCapabilities.unsupported,
+        ),
+        screenShareSupported: false,
+        initiallySharing: true,
+      );
+      await tester.tap(find.byKey(const ValueKey('toggle-screen-share')));
+      await tester.pumpAndSettle();
+
+      final controller = activeContainer.read(
+        sessionViewProvider.notifier,
+      ) as _ConnectedSession;
+      expect(controller.stopScreenShareCalls, 1);
+      expect(activeContainer.read(noticeCenterProvider), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'showScreenSharePickerAndStart returns false silently when disconnected or reconnecting',
+    (tester) async {
+      for (final sessionState in const [
+        CoreSessionState.disconnected(),
+        CoreSessionState.reconnecting(attempt: 1, delayMs: 1000),
+      ]) {
+        final core = _PickerCore();
+        final bindings = _FakeBindings(
+          capabilities: ScreenAudioCapabilities.unsupported,
+        );
+        bool? pickerResult;
+        final container = await _mountPickerHost(
+          tester,
+          core: core,
+          bindings: bindings,
+          initialState: sessionState,
+          onPickerResult: (value) => pickerResult = value,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('open-screen-share-picker')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(pickerResult, isFalse);
+        expect(find.byType(ScreenSharePickerSheet), findsNothing);
+        expect(bindings.desktopSourceRequests, 0);
+        expect(bindings.capturePermissionRequests, 0);
+        expect(bindings.lastDisplayMediaConstraints, isNull);
+        expect(core.startedShares, isEmpty);
+        expect(container.read(noticeCenterProvider), isEmpty);
+      }
     },
   );
 }

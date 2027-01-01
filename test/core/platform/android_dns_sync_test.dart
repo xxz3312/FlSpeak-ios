@@ -60,6 +60,33 @@ void main() {
     expect(methodCalled, isFalse);
     expect(updates, isEmpty);
   });
+
+  test(
+    'refresh actively re-reads DNS servers on Android and skips elsewhere',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var calls = 0;
+      messenger.setMockMethodCallHandler(methodChannel, (call) async {
+        expect(call.method, 'getDnsServers');
+        calls++;
+        return calls == 1 ? <String>['192.168.31.1'] : <String>['223.5.5.5'];
+      });
+
+      final updates = <List<String>>[];
+      await AndroidDnsSync.refresh(onUpdate: updates.add);
+      await AndroidDnsSync.refresh(onUpdate: updates.add);
+      expect(updates, [
+        ['192.168.31.1'],
+        ['223.5.5.5'],
+      ]);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      await AndroidDnsSync.refresh(onUpdate: updates.add);
+      expect(calls, 2);
+    },
+  );
 }
 
 class _FakeDnsStreamHandler extends MockStreamHandler {

@@ -510,7 +510,8 @@ Future<void> navigateToHotkeysSettings(WidgetTester tester) async {
     findsOneWidget,
     reason: 'Level 1 Settings overview must contain Hotkeys entry on desktop',
   );
-  await tester.ensureVisible(tile);
+  await Scrollable.ensureVisible(tester.element(tile), alignment: 0.5);
+  await tester.pumpAndSettle();
   await tester.tap(tile);
   await tester.pumpAndSettle();
 }
@@ -518,7 +519,8 @@ Future<void> navigateToHotkeysSettings(WidgetTester tester) async {
 Future<void> navigateToVoiceSettings(WidgetTester tester) async {
   final tile = find.byKey(const ValueKey('settings-voice'));
   expect(tile, findsOneWidget);
-  await tester.ensureVisible(tile);
+  await Scrollable.ensureVisible(tester.element(tile), alignment: 0.5);
+  await tester.pumpAndSettle();
   await tester.tap(tile);
   await tester.pumpAndSettle();
 }

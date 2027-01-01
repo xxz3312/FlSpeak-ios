@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
+import type { Locale } from '../i18n/translations';
 import type { ArchId, PlatformId } from '../types/release';
+import { parseLocaleParam } from './useI18n';
 
 const VALID_PLATFORMS: PlatformId[] = ['windows', 'macos', 'linux', 'android'];
 const VALID_ARCHS: ArchId[] = ['x64', 'arm64'];
@@ -70,6 +72,7 @@ interface UrlStateCallbacks {
   onPlatformParam: (platform: PlatformId) => void;
   onArchParam: (arch: ArchId) => void;
   onQueryParam: (query: string) => void;
+  onLangParam?: (locale: Locale) => void;
   onVersionHash: (hashTarget: string) => void;
   onViewChange: (view: SiteView) => void;
 }
@@ -78,6 +81,7 @@ export function useUrlState({
   onPlatformParam,
   onArchParam,
   onQueryParam,
+  onLangParam,
   onVersionHash,
   onViewChange,
 }: UrlStateCallbacks) {
@@ -88,6 +92,7 @@ export function useUrlState({
     const platformRaw = (url.searchParams.get('platform') || '').toLowerCase();
     const archRaw = (url.searchParams.get('arch') || '').toLowerCase();
     const queryRaw = url.searchParams.get('q');
+    const langFromSearch = parseLocaleParam(url.searchParams.get('lang'));
     const hashRaw = window.location.hash || '';
 
     let hadSearchParams = false;
@@ -107,12 +112,34 @@ export function useUrlState({
       hadSearchParams = true;
     }
 
-    if (hadSearchParams) {
-      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+    if (langFromSearch) {
+      onLangParam?.(langFromSearch);
+      hadSearchParams = true;
+    }
+
+    const extractHashLang = (hash: string): { locale: Locale | null; cleanHash: string } => {
+      const qIndex = hash.indexOf('?');
+      if (qIndex === -1) return { locale: null, cleanHash: hash };
+      const params = new URLSearchParams(hash.slice(qIndex + 1));
+      const parsed = parseLocaleParam(params.get('lang'));
+      if (!parsed) return { locale: null, cleanHash: hash };
+      params.delete('lang');
+      const rest = params.toString();
+      const base = hash.slice(0, qIndex);
+      return { locale: parsed, cleanHash: rest ? `${base}?${rest}` : base };
+    };
+
+    const initialHashLang = extractHashLang(hashRaw);
+    if (initialHashLang.locale && !langFromSearch) {
+      onLangParam?.(initialHashLang.locale);
+    }
+
+    if (hadSearchParams || initialHashLang.locale) {
+      const cleanUrl = `${window.location.pathname}${initialHashLang.cleanHash}`;
       window.history.replaceState(null, '', cleanUrl);
     }
 
-    const initialRoute = parseHashRoute(hashRaw);
+    const initialRoute = parseHashRoute(initialHashLang.cleanHash);
     onViewChange(initialRoute.view);
     if (initialRoute.targetVersion) {
       onVersionHash(initialRoute.targetVersion);
@@ -124,7 +151,17 @@ export function useUrlState({
     }
 
     const handleHashChange = () => {
-      const nextRoute = parseHashRoute(window.location.hash || '');
+      const currentHash = window.location.hash || '';
+      const hashLang = extractHashLang(currentHash);
+      if (hashLang.locale) {
+        onLangParam?.(hashLang.locale);
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${hashLang.cleanHash}`
+        );
+      }
+      const nextRoute = parseHashRoute(hashLang.cleanHash);
       onViewChange(nextRoute.view);
       if (nextRoute.targetVersion) {
         onVersionHash(nextRoute.targetVersion);
@@ -142,6 +179,7 @@ export function useUrlState({
     onPlatformParam,
     onArchParam,
     onQueryParam,
+    onLangParam,
     onVersionHash,
     onViewChange,
   ]);

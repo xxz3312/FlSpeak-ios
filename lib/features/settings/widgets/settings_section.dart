@@ -25,26 +25,23 @@ Widget generateSection({
   final list = items.toList(growable: false);
   if (list.isEmpty) return const SizedBox.shrink();
 
-  return Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (title != null || actions.isNotEmpty)
-          ListHeader(
-            title: title ?? '',
-            trailing: actions.isNotEmpty
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 6,
-                    children: actions,
-                  )
-                : null,
-          ),
-        generateGroup(list),
-        if (footer != null) ListFooter(text: footer),
-      ],
-    ),
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (title != null || actions.isNotEmpty)
+        ListHeader(
+          title: title ?? '',
+          trailing: actions.isNotEmpty
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: actions,
+                )
+              : null,
+        ),
+      generateGroup(list),
+      if (footer != null) ListFooter(text: footer),
+    ],
   );
 }
 

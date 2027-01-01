@@ -16,6 +16,14 @@ void main() {
       en.noticeVoiceSyncFailed,
     );
     expect(describeBackendNotice('session.kicked', zh), zh.noticeKicked);
+    expect(
+      describeBackendNotice('session.invalid_parameter_size', en),
+      en.noticeInvalidParameterSize,
+    );
+    expect(
+      describeBackendNotice('session.invalid_parameter_size', zh),
+      zh.noticeInvalidParameterSize,
+    );
     expect(describeBackendNotice('unknown.code', en), en.noticeUnknown);
   });
 
@@ -26,6 +34,26 @@ void main() {
     expect(
       describeCoreError(const CoreError.connection(message: 'detail'), en),
       en.errorConnectionFailed,
+    );
+    expect(
+      describeCoreError(const CoreError.timeout(message: 'detail'), en),
+      en.noticeConnectTimeout,
+    );
+    expect(
+      describeCoreError(const CoreError.timeout(message: 'detail'), zh),
+      zh.noticeConnectTimeout,
+    );
+    expect(
+      describeCoreError(const CoreError.connectRejected(), zh),
+      zh.noticeConnectDenied,
+    );
+    expect(
+      describeCoreError(const CoreError.invalidParameterSize(), en),
+      en.noticeInvalidParameterSize,
+    );
+    expect(
+      describeCoreError(const CoreError.invalidParameterSize(), zh),
+      zh.noticeInvalidParameterSize,
     );
     expect(
       describeCoreError(const CoreError.blockedAddress(message: 'detail'), zh),
@@ -134,8 +162,86 @@ void main() {
     expect(timedBan, contains('Flood'));
     expect(timedBan, contains('2'));
 
+    expect(
+      describeKickedNotice(
+        kind: CoreKickKind.floodBan,
+        invokerName: '',
+        reason: '',
+        banDurationMs: null,
+        l10n: zh,
+      ),
+      zh.noticeFloodBanned,
+    );
+    expect(
+      describeKickedNotice(
+        kind: CoreKickKind.floodBan,
+        invokerName: '',
+        reason: '',
+        banDurationMs: null,
+        l10n: en,
+      ),
+      en.noticeFloodBanned,
+    );
+    final timedFloodZh = describeKickedNotice(
+      kind: CoreKickKind.floodBan,
+      invokerName: '',
+      reason: '',
+      banDurationMs: 300000,
+      l10n: zh,
+    );
+    expect(timedFloodZh, isNot(contains(zh.noticeBanned)));
+    expect(timedFloodZh, contains('5'));
+    final timedFloodEn = describeKickedNotice(
+      kind: CoreKickKind.floodBan,
+      invokerName: '',
+      reason: '',
+      banDurationMs: 300000,
+      l10n: en,
+    );
+    expect(timedFloodEn, isNot(contains(en.noticeBanned)));
+    expect(timedFloodEn, contains('5'));
+
     expect(formatBanDuration(45000, en), contains('45'));
     expect(formatBanDuration(7200000, en), contains('2'));
     expect(formatBanDuration(172800000, en), contains('2'));
   });
+
+  test(
+    'serverDisplayName prefers trimmed label and falls back to host or id',
+    () {
+      expect(
+        serverDisplayName(
+          const ServerProfileView(
+            id: 'ts.example.com:9987',
+            label: '  Photo Club  ',
+            host: 'ts.example.com',
+            port: 9987,
+          ),
+        ),
+        'Photo Club',
+      );
+      expect(
+        serverDisplayName(
+          const ServerProfileView(
+            id: 'ts.example.com:9987',
+            label: '   ',
+            host: 'ts.example.com',
+            port: 9987,
+          ),
+        ),
+        'ts.example.com',
+      );
+      expect(
+        serverDisplayName(
+          const ServerProfileView(
+            id: '[::1]:9987',
+            label: '',
+            host: '',
+            port: 9987,
+          ),
+        ),
+        '[::1]:9987',
+      );
+    },
+  );
 }

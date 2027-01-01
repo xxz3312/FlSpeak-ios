@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flspeak_ffi/flspeak_ffi.dart';
@@ -10,6 +11,51 @@ import 'package:pasteboard/pasteboard.dart';
 import 'logging/logger.dart';
 
 const flspeakSponsorUrl = 'https://flspeak.dreamhax.cc/#/sponsor';
+const flspeakCloudPublicHost = 'i.146514.xyz';
+
+final _cloudPairedPathPattern = RegExp(
+  r'^/([0-9]{6})/p_([0-9a-fA-F]{32})\.([a-zA-Z]+)$',
+);
+const _cloudPairedExtensions = <String>{'webp', 'png', 'jpg', 'jpeg', 'gif'};
+
+/// 仅当 URL 命中云图床公开源站且路径满足 `/<YYYYMM>/p_<32hex>.<ext>` 时，
+/// 推导出配对缩略图 URL `/<YYYYMM>/t_<32hex>.webp`；其余 URL 返回 `null`。
+String? deriveCloudThumbnailUrl(String rawUrl) {
+  final trimmed = rawUrl.trim();
+  if (trimmed.isEmpty) return null;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.toLowerCase() != flspeakCloudPublicHost ||
+      (uri.hasPort && uri.port != 443) ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment) {
+    return null;
+  }
+  final lowerRaw = trimmed.toLowerCase();
+  if (trimmed.contains(r'\') ||
+      lowerRaw.contains('%2f') ||
+      lowerRaw.contains('%5c') ||
+      lowerRaw.contains('%00') ||
+      lowerRaw.contains('%2e')) {
+    return null;
+  }
+  final match = _cloudPairedPathPattern.firstMatch(uri.path);
+  if (match == null) return null;
+  if (!_cloudPairedExtensions.contains(match.group(3)!.toLowerCase())) {
+    return null;
+  }
+  final ym = match.group(1)!;
+  final id = match.group(2)!.toLowerCase();
+  return 'https://$flspeakCloudPublicHost/$ym/t_$id.webp';
+}
+
+/// 构造带语言查询参数的官网云图床赞助页地址。
+String flspeakSponsorUrlForLocale(Locale locale) {
+  final lang = locale.languageCode.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  return 'https://flspeak.dreamhax.cc/?lang=$lang#/sponsor';
+}
 
 /// 聊天图片上传模式：默认使用已连接 TS 服务器的频道文件（自动识别 S3/TCP），
 /// 也可切换为 FlSpeak 云图床或外部自定义 HTTP PUT 图床（支持私聊与服务器聊天）。
@@ -83,6 +129,32 @@ class ImageUploadSettings {
 /// 图片上传进度回调：`null` 表示不确定态预处理或未知总字节数，`0.0..=1.0` 表示确定比例。
 typedef ImageUploadProgressCallback = void Function(double? progress);
 
+/// 云图床上传成功后服务端附带配额快照的回调。
+typedef CloudQuotaUpdatedCallback = void Function(CloudUploadQuotaView quota);
+
+/// 按 `(cdk, periodResetsAt)` 记录 85% 额度预警是否已触发，避免同周期内重复打扰。
+class CloudQuotaWarningTracker {
+  static const int lowQuotaThresholdPercent = 85;
+
+  final Set<(String, int)> _notifiedCycles = <(String, int)>{};
+
+  bool shouldNotifyLowQuota(String cdk, CloudUploadQuotaView quota) {
+    final normalized = cdk.trim();
+    if (normalized.isEmpty || quota.monthlyQuotaBytes <= 0) {
+      return false;
+    }
+    if (quota.usedBytes * 100 <
+        quota.monthlyQuotaBytes * lowQuotaThresholdPercent) {
+      return false;
+    }
+    return _notifiedCycles.add((normalized, quota.periodResetsAt));
+  }
+}
+
+final cloudQuotaWarningTrackerProvider = Provider<CloudQuotaWarningTracker>(
+  (ref) => CloudQuotaWarningTracker(),
+);
+
 double? _uploadRatio(int transferred, int? total) {
   if (total == null || total <= 0) return null;
   return (transferred / total).clamp(0.0, 1.0);
@@ -91,15 +163,19 @@ double? _uploadRatio(int transferred, int? total) {
 Future<String> _consumeUploadStream(
   Stream<CoreImageTransferEvent> stream, {
   ImageUploadProgressCallback? onProgress,
+  CloudQuotaUpdatedCallback? onCloudQuota,
 }) async {
   String? uploadedUrl;
   await for (final event in stream) {
     switch (event) {
       case CoreImageTransferEvent_Progress(:final transferred, :final total):
         onProgress?.call(_uploadRatio(transferred, total));
-      case CoreImageTransferEvent_Uploaded(:final url):
+      case CoreImageTransferEvent_Uploaded(:final url, :final cloudQuota):
         onProgress?.call(1.0);
         uploadedUrl = url;
+        if (cloudQuota != null) {
+          onCloudQuota?.call(cloudQuota);
+        }
       case CoreImageTransferEvent_Downloaded():
         break;
       case CoreImageTransferEvent_Failed(:final error):
@@ -157,9 +233,10 @@ class TsServerChatImageUploader implements ChatImageUploader {
 }
 
 class CloudChatImageUploader implements ChatImageUploader {
-  const CloudChatImageUploader(this.cdk);
+  const CloudChatImageUploader(this.cdk, {this.onQuotaUpdated});
 
   final String cdk;
+  final CloudQuotaUpdatedCallback? onQuotaUpdated;
 
   @override
   Future<String> upload(
@@ -168,6 +245,7 @@ class CloudChatImageUploader implements ChatImageUploader {
   }) => _consumeUploadStream(
     uploadCloudImageStream(cdk: cdk, bytes: bytes),
     onProgress: onProgress,
+    onCloudQuota: onQuotaUpdated,
   );
 }
 

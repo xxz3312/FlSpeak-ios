@@ -176,7 +176,23 @@ class _StreamQualityOverlayState extends ConsumerState<_StreamQualityOverlay> {
   }
 }
 
-class _StreamFullscreenStage extends StatelessWidget {
+/// Delay before hiding fullscreen stream viewer controls after inactivity.
+const Duration _fullscreenControlsAutoHideDelay = Duration(seconds: 3);
+
+/// Modifier-only keys that should not wake hidden fullscreen controls (e.g.
+/// when switching windows with Cmd+Tab / Alt+Tab).
+final Set<LogicalKeyboardKey> _fullscreenModifierKeys = <LogicalKeyboardKey>{
+  LogicalKeyboardKey.shiftLeft,
+  LogicalKeyboardKey.shiftRight,
+  LogicalKeyboardKey.controlLeft,
+  LogicalKeyboardKey.controlRight,
+  LogicalKeyboardKey.altLeft,
+  LogicalKeyboardKey.altRight,
+  LogicalKeyboardKey.metaLeft,
+  LogicalKeyboardKey.metaRight,
+};
+
+class _StreamFullscreenStage extends ConsumerStatefulWidget {
   const _StreamFullscreenStage({
     required this.viewer,
     required this.hasAudio,
@@ -198,180 +214,384 @@ class _StreamFullscreenStage extends StatelessWidget {
   final VoidCallback onCloseStream;
 
   @override
+  ConsumerState<_StreamFullscreenStage> createState() =>
+      _StreamFullscreenStageState();
+}
+
+class _StreamFullscreenStageState
+    extends ConsumerState<_StreamFullscreenStage> {
+  final ValueNotifier<bool> _controlsVisible = ValueNotifier<bool>(true);
+  final Set<int> _activeControlPointers = <int>{};
+  ProviderSubscription<AppPowerMode>? _powerModeSubscription;
+  Timer? _hideTimer;
+  Offset? _lastHoverPosition;
+  bool _pointerOverControls = false;
+  bool _isForeground = true;
+  bool _tickerEnabled = false;
+
+  bool get _isActiveForAutoHide => _isForeground && _tickerEnabled;
+
+  @override
+  void initState() {
+    super.initState();
+    _isForeground = ref.read(appPowerModeProvider) == AppPowerMode.foreground;
+    _powerModeSubscription = ref.listenManual<AppPowerMode>(
+      appPowerModeProvider,
+      (previous, next) {
+        final foreground = next == AppPowerMode.foreground;
+        if (_isForeground == foreground) return;
+        _isForeground = foreground;
+        if (!foreground) {
+          _cancelHideTimer();
+        } else {
+          _scheduleHideIfAllowed();
+        }
+      },
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (_tickerEnabled == enabled) return;
+    _tickerEnabled = enabled;
+    if (!enabled) {
+      _cancelHideTimer();
+    } else {
+      _scheduleHideIfAllowed();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelHideTimer();
+    _powerModeSubscription?.close();
+    _powerModeSubscription = null;
+    _controlsVisible.dispose();
+    super.dispose();
+  }
+
+  void _cancelHideTimer() {
+    _hideTimer?.cancel();
+    _hideTimer = null;
+  }
+
+  void _scheduleHideIfAllowed() {
+    _cancelHideTimer();
+    if (!_controlsVisible.value ||
+        _pointerOverControls ||
+        _activeControlPointers.isNotEmpty ||
+        !_isActiveForAutoHide) {
+      return;
+    }
+    _hideTimer = Timer(_fullscreenControlsAutoHideDelay, _hideControls);
+  }
+
+  void _showControlsAndScheduleHide() {
+    if (!_controlsVisible.value) {
+      _controlsVisible.value = true;
+    }
+    _scheduleHideIfAllowed();
+  }
+
+  void _hideControls() {
+    _cancelHideTimer();
+    if (!mounted) return;
+    if (_pointerOverControls || _activeControlPointers.isNotEmpty) {
+      return;
+    }
+    if (_controlsVisible.value) {
+      _controlsVisible.value = false;
+    }
+  }
+
+  void _handleCanvasTap() {
+    if (_controlsVisible.value) {
+      _cancelHideTimer();
+      _controlsVisible.value = false;
+    } else {
+      _showControlsAndScheduleHide();
+    }
+  }
+
+  void _handleStagePointerEnter(PointerEnterEvent event) {
+    _lastHoverPosition = event.position;
+    _showControlsAndScheduleHide();
+  }
+
+  void _handleStagePointerHover(PointerHoverEvent event) {
+    final previous = _lastHoverPosition;
+    // Ignore synthetic zero-delta hover events emitted when the cursor hides.
+    if (previous != null && (event.position - previous).distanceSquared < 1.0) {
+      return;
+    }
+    _lastHoverPosition = event.position;
+    _showControlsAndScheduleHide();
+  }
+
+  void _handleStagePointerExit(PointerExitEvent event) {
+    _lastHoverPosition = null;
+    _pointerOverControls = false;
+    _scheduleHideIfAllowed();
+  }
+
+  void _handleControlsPointerEnter() {
+    _pointerOverControls = true;
+    _cancelHideTimer();
+  }
+
+  void _handleControlsPointerExit() {
+    _pointerOverControls = false;
+    _scheduleHideIfAllowed();
+  }
+
+  void _handleControlsPointerDown(PointerDownEvent event) {
+    _activeControlPointers.add(event.pointer);
+    _cancelHideTimer();
+    if (!_controlsVisible.value) {
+      _controlsVisible.value = true;
+    }
+  }
+
+  void _handleControlsPointerEnd(PointerEvent event) {
+    _activeControlPointers.remove(event.pointer);
+    _scheduleHideIfAllowed();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey != LogicalKeyboardKey.escape &&
+        !_fullscreenModifierKeys.contains(event.logicalKey)) {
+      _showControlsAndScheduleHide();
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = context.scheme;
     final compact = MediaQuery.sizeOf(context).width < Breakpoints.compact;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final animationDuration = reducedMotion
+        ? Duration.zero
+        : Motion.effectsDefault;
+
+    final controlsCapsule = MouseRegion(
+      onEnter: (_) => _handleControlsPointerEnter(),
+      onExit: (_) => _handleControlsPointerExit(),
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _handleControlsPointerDown,
+        onPointerUp: _handleControlsPointerEnd,
+        onPointerCancel: _handleControlsPointerEnd,
+        child: DecoratedBox(
+          key: const ValueKey('stream-fullscreen-controls'),
+          decoration: ShapeDecoration(
+            color: const Color(0xD914181F),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: Radii.pillAll,
+              side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 8 : 14,
+              vertical: 4,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.screen_share_rounded,
+                  size: IconSizes.medium,
+                  color: scheme.primary,
+                ),
+                SizedBox(width: compact ? 6 : 8),
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 280),
+                    child: compact
+                        ? Text(
+                            widget.publisherName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.texts.bodyMedium?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  widget.publisherName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.texts.bodyMedium?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                l10n.streamWatching,
+                                maxLines: 1,
+                                style: context.texts.bodySmall?.copyWith(
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+                SizedBox(width: compact ? 6 : 12),
+                Container(width: 1, height: 18, color: Colors.white24),
+                const SizedBox(width: 4),
+                if (widget.hasAudio)
+                  _StreamVolumeControl(
+                    muteButtonKey: const ValueKey(
+                      'stream-fullscreen-mute-toggle',
+                    ),
+                    sliderKey: const ValueKey(
+                      'stream-fullscreen-volume-slider',
+                    ),
+                    volume: widget.viewer.volume,
+                    isMuted: widget.viewer.isMuted,
+                    sliderWidth: compact ? 48.0 : 96.0,
+                    onDarkOverlay: true,
+                    onToggleMute: widget.onToggleMute,
+                    onVolumeChanged: widget.onVolumeChanged,
+                  ),
+                IconButton(
+                  key: const ValueKey('stream-fullscreen-stats-toggle'),
+                  onPressed: widget.onToggleQualityOverlay,
+                  icon: Icon(
+                    Icons.query_stats_rounded,
+                    size: IconSizes.medium,
+                    color: widget.viewer.showQualityOverlay
+                        ? scheme.primary
+                        : Colors.white70,
+                    semanticLabel: widget.viewer.showQualityOverlay
+                        ? l10n.streamQualityStatsHide
+                        : l10n.streamQualityStatsShow,
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('stream-fullscreen-exit-button'),
+                  onPressed: widget.onExitFullScreen,
+                  icon: Icon(
+                    Icons.fullscreen_exit_rounded,
+                    size: IconSizes.medium,
+                    color: Colors.white70,
+                    semanticLabel: l10n.streamExitFullscreen,
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('stream-fullscreen-close-button'),
+                  onPressed: widget.onCloseStream,
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: IconSizes.medium,
+                    color: Colors.white70,
+                    semanticLabel: l10n.streamStopWatching,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
 
     return Positioned.fill(
       child: CallbackShortcuts(
         bindings: <ShortcutActivator, VoidCallback>{
-          const SingleActivator(LogicalKeyboardKey.escape): onExitFullScreen,
+          const SingleActivator(LogicalKeyboardKey.escape):
+              widget.onExitFullScreen,
         },
         child: Focus(
           autofocus: true,
+          onKeyEvent: _handleKeyEvent,
           child: Material(
             key: const ValueKey('stream-fullscreen-stage'),
             color: const Color(0xFF0A0D12),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                _StreamVideoCanvas(
-                  renderer: viewer.renderer,
-                  viewer: viewer,
-                  connectingLabel: l10n.streamConnecting,
-                  onToggleQualityOverlay: onToggleQualityOverlay,
-                ),
-                SafeArea(
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        compact ? 12 : 24,
-                        0,
-                        compact ? 12 : 24,
-                        24,
-                      ),
-                      child: DecoratedBox(
-                        key: const ValueKey('stream-fullscreen-controls'),
-                        decoration: ShapeDecoration(
-                          color: const Color(0xD914181F),
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: Radii.pillAll,
-                            side: BorderSide(
-                              color: Colors.white.withValues(alpha: 0.14),
-                            ),
-                          ),
-                        ),
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _controlsVisible,
+              builder: (context, visible, child) => MouseRegion(
+                cursor: visible ? MouseCursor.defer : SystemMouseCursors.none,
+                onEnter: _handleStagePointerEnter,
+                onHover: _handleStagePointerHover,
+                onExit: _handleStagePointerExit,
+                child: child,
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    key: const ValueKey('stream-fullscreen-canvas-tap'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _handleCanvasTap,
+                    child: _StreamVideoCanvas(
+                      renderer: widget.viewer.renderer,
+                      viewer: widget.viewer,
+                      connectingLabel: l10n.streamConnecting,
+                      onToggleQualityOverlay: widget.onToggleQualityOverlay,
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: SafeArea(
+                      top: false,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
                         child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: compact ? 8 : 14,
-                            vertical: 4,
+                          padding: EdgeInsets.fromLTRB(
+                            compact ? 12 : 24,
+                            0,
+                            compact ? 12 : 24,
+                            24,
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.screen_share_rounded,
-                                size: IconSizes.medium,
-                                color: scheme.primary,
-                              ),
-                              SizedBox(width: compact ? 6 : 8),
-                              Flexible(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 280,
-                                  ),
-                                  child: compact
-                                      ? Text(
-                                          publisherName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: context.texts.bodyMedium
-                                              ?.copyWith(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                        )
-                                      : Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                publisherName,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: context.texts.bodyMedium
-                                                    ?.copyWith(
-                                                      color: Colors.white,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                    ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(
-                                              l10n.streamWatching,
-                                              maxLines: 1,
-                                              style: context.texts.bodySmall
-                                                  ?.copyWith(
-                                                    color: Colors.white70,
-                                                  ),
-                                            ),
-                                          ],
+                          child: RepaintBoundary(
+                            child: ValueListenableBuilder<bool>(
+                              valueListenable: _controlsVisible,
+                              builder: (context, visible, child) =>
+                                  IgnorePointer(
+                                    ignoring: !visible,
+                                    child: ExcludeFocus(
+                                      excluding: !visible,
+                                      child: ExcludeSemantics(
+                                        excluding: !visible,
+                                        child: AnimatedSlide(
+                                          offset: visible || reducedMotion
+                                              ? Offset.zero
+                                              : const Offset(0, 0.35),
+                                          duration: animationDuration,
+                                          curve: Motion.effectsDefaultCurve,
+                                          child: AnimatedOpacity(
+                                            opacity: visible ? 1.0 : 0.0,
+                                            duration: animationDuration,
+                                            curve: Motion.effectsDefaultCurve,
+                                            child: child,
+                                          ),
                                         ),
-                                ),
-                              ),
-                              SizedBox(width: compact ? 6 : 12),
-                              Container(
-                                width: 1,
-                                height: 18,
-                                color: Colors.white24,
-                              ),
-                              const SizedBox(width: 4),
-                              if (hasAudio)
-                                _StreamVolumeControl(
-                                  muteButtonKey: const ValueKey(
-                                    'stream-fullscreen-mute-toggle',
+                                      ),
+                                    ),
                                   ),
-                                  sliderKey: const ValueKey(
-                                    'stream-fullscreen-volume-slider',
-                                  ),
-                                  volume: viewer.volume,
-                                  isMuted: viewer.isMuted,
-                                  sliderWidth: compact ? 48.0 : 96.0,
-                                  onDarkOverlay: true,
-                                  onToggleMute: onToggleMute,
-                                  onVolumeChanged: onVolumeChanged,
-                                ),
-                              IconButton(
-                                key: const ValueKey(
-                                  'stream-fullscreen-stats-toggle',
-                                ),
-                                onPressed: onToggleQualityOverlay,
-                                icon: Icon(
-                                  Icons.query_stats_rounded,
-                                  size: IconSizes.medium,
-                                  color: viewer.showQualityOverlay
-                                      ? scheme.primary
-                                      : Colors.white70,
-                                  semanticLabel: viewer.showQualityOverlay
-                                      ? l10n.streamQualityStatsHide
-                                      : l10n.streamQualityStatsShow,
-                                ),
-                              ),
-                              IconButton(
-                                key: const ValueKey(
-                                  'stream-fullscreen-exit-button',
-                                ),
-                                onPressed: onExitFullScreen,
-                                icon: Icon(
-                                  Icons.fullscreen_exit_rounded,
-                                  size: IconSizes.medium,
-                                  color: Colors.white70,
-                                  semanticLabel: l10n.streamExitFullscreen,
-                                ),
-                              ),
-                              IconButton(
-                                key: const ValueKey(
-                                  'stream-fullscreen-close-button',
-                                ),
-                                onPressed: onCloseStream,
-                                icon: Icon(
-                                  Icons.close_rounded,
-                                  size: IconSizes.medium,
-                                  color: Colors.white70,
-                                  semanticLabel: l10n.streamStopWatching,
-                                ),
-                              ),
-                            ],
+                              child: controlsCapsule,
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

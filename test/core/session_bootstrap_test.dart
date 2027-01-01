@@ -64,12 +64,18 @@ class _FakeCoreSession extends Fake implements CoreSession {
   }
 
   @override
+  Future<IdentityListView> listIdentities() async => hydrationResult.identities;
+
+  @override
   Future<void> setPowerMode({required CorePowerMode mode}) async {
     powerModeCalls.add(mode);
   }
 
   @override
   Future<AccessView> access() async => const AccessView();
+
+  @override
+  void detachView() {}
 
   @override
   Future<void> subscribeChannel({required int channelId}) async {
@@ -193,6 +199,22 @@ SessionHydrationView _sampleHydration({
     connectionEpoch: connectionEpoch,
     activeServerId: activeServerId,
     servers: const <ServerProfileView>[server],
+    identities: const IdentityListView(
+      activeIdentityId: 'default',
+      identities: <IdentityView>[
+        IdentityView(
+          id: 'default',
+          nickname: 'Alpha',
+          sha1Uid: 'sha1-default',
+          sha256Uid: 'sha256-default',
+          securityLevel: 8,
+          createdAt: 1000,
+        ),
+      ],
+    ),
+    connectedIdentityId: state is CoreSessionState_Disconnected
+        ? null
+        : 'default',
     serverIcons: <ServerIconView>[
       ServerIconView(serverId: 'srv-1', bytes: Uint8List.fromList([1, 2, 3])),
     ],
@@ -865,6 +887,8 @@ void main() {
         connectionEpoch: base.connectionEpoch,
         activeServerId: base.activeServerId,
         servers: base.servers,
+        identities: base.identities,
+        connectedIdentityId: base.connectedIdentityId,
         serverIcons: base.serverIcons,
         channels: base.channels,
         clients: base.clients,
@@ -890,6 +914,303 @@ void main() {
       expect(data.initialView.memberVolumeOffsetFor('uid-bravo'), 35);
       expect(data.initialView.isLocallyMuted('uid-bravo'), isTrue);
       expect(data.initialView.soundCues, customCue);
+    });
+
+    test('hydrates screenShareSupported from connected snapshot and resets on disconnect or unsupported reconnect', () async {
+      final supportedData = buildHydratedBootstrapData(
+        _sampleHydration(
+          state: const CoreSessionState.connected(
+            clientId: 1,
+            channelId: 10,
+            screenShareSupported: true,
+          ),
+        ),
+      );
+      expect(supportedData.initialView.screenShareSupported, isTrue);
+
+      final unsupportedData = buildHydratedBootstrapData(
+        _sampleHydration(
+          state: const CoreSessionState.connected(
+            clientId: 1,
+            channelId: 10,
+            screenShareSupported: false,
+          ),
+        ),
+      );
+      expect(unsupportedData.initialView.screenShareSupported, isFalse);
+
+      final disconnectedData = buildHydratedBootstrapData(
+        _sampleHydration(
+          state: const CoreSessionState.disconnected(),
+          activeServerId: null,
+        ),
+      );
+      expect(disconnectedData.initialView.screenShareSupported, isFalse);
+
+      final events = StreamController<CoreEvent>.broadcast();
+      addTearDown(events.close);
+      final core = _FakeCoreSession(
+        hydrationResult: _sampleHydration(
+          state: const CoreSessionState.connected(
+            clientId: 1,
+            channelId: 10,
+            screenShareSupported: true,
+          ),
+        ),
+        eventsController: events,
+      );
+      final bootstrap = await SessionBootstrap.capture(core, reattached: true);
+      addTearDown(bootstrap.dispose);
+
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          sessionBootstrapProvider.overrideWithValue(bootstrap),
+          initialAppLifecycleStateProvider.overrideWithValue(
+            AppLifecycleState.resumed,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(sessionViewProvider).screenShareSupported, isTrue);
+
+      events.add(const CoreEvent.state(state: CoreSessionState.disconnected()));
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(sessionViewProvider).screenShareSupported, isFalse);
+
+      events.add(
+        const CoreEvent.state(
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 10,
+            screenShareSupported: false,
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(sessionViewProvider).screenShareSupported, isFalse);
+    });
+
+    test('hydrates multi-identity list, active/connected/upgrading identity IDs, and locked flag', () {
+      final base = _sampleHydration(
+        state: const CoreSessionState.connected(clientId: 1, channelId: 10),
+      );
+      final hydrated = buildHydratedBootstrapData(
+        SessionHydrationView(
+          state: base.state,
+          connectionEpoch: base.connectionEpoch,
+          activeServerId: base.activeServerId,
+          servers: base.servers,
+          identities: const IdentityListView(
+            activeIdentityId: 'id-main',
+            locked: true,
+            identities: <IdentityView>[
+              IdentityView(
+                id: 'id-main',
+                nickname: 'Main',
+                sha1Uid: 'sha1-main',
+                sha256Uid: 'sha256-main',
+                securityLevel: 10,
+                createdAt: 1000,
+              ),
+              IdentityView(
+                id: 'id-alt',
+                nickname: 'Alt',
+                sha1Uid: 'sha1-alt',
+                sha256Uid: 'sha256-alt',
+                securityLevel: 12,
+                createdAt: 2000,
+              ),
+            ],
+          ),
+          connectedIdentityId: 'id-alt',
+          serverIcons: base.serverIcons,
+          channels: base.channels,
+          clients: base.clients,
+          messages: base.messages,
+          latestMessageSeq: base.latestMessageSeq,
+          voice: base.voice,
+          speaking: base.speaking,
+          selfSpeaking: base.selfSpeaking,
+          streams: base.streams,
+          network: base.network,
+          identityUpgradeTarget: 15,
+          identityUpgradeIdentityId: 'id-alt',
+          powerMode: base.powerMode,
+          activeTransferCount: base.activeTransferCount,
+          soundCues: base.soundCues,
+        ),
+      );
+
+      expect(hydrated.initialView.identities, hasLength(2));
+      expect(hydrated.initialView.activeIdentityId, 'id-main');
+      expect(hydrated.initialView.activeIdentity?.nickname, 'Main');
+      expect(hydrated.initialView.connectedIdentityId, 'id-alt');
+      expect(hydrated.initialView.connectedIdentity?.nickname, 'Alt');
+      expect(hydrated.initialView.identityUpgradeTarget, 15);
+      expect(hydrated.initialView.identityUpgradeIdentityId, 'id-alt');
+      expect(hydrated.initialView.identityStoreLocked, isTrue);
+
+      final disconnected = buildHydratedBootstrapData(
+        SessionHydrationView(
+          state: const CoreSessionState.disconnected(),
+          connectionEpoch: 0,
+          activeServerId: null,
+          servers: base.servers,
+          identities: const IdentityListView(
+            activeIdentityId: 'id-main',
+            identities: <IdentityView>[
+              IdentityView(
+                id: 'id-main',
+                nickname: 'Main',
+                sha1Uid: 'sha1-main',
+                sha256Uid: 'sha256-main',
+                securityLevel: 10,
+                createdAt: 1000,
+              ),
+            ],
+          ),
+          connectedIdentityId: 'stale-id',
+          serverIcons: base.serverIcons,
+          channels: base.channels,
+          clients: base.clients,
+          messages: base.messages,
+          latestMessageSeq: 0,
+          voice: base.voice,
+          speaking: Int32List(0),
+          selfSpeaking: false,
+          streams: const [],
+          network: null,
+          powerMode: CorePowerMode.foreground,
+          activeTransferCount: 0,
+          soundCues: base.soundCues,
+        ),
+      );
+      expect(disconnected.initialView.connectedIdentityId, isNull);
+      expect(disconnected.initialView.activeIdentityId, 'id-main');
+    });
+
+    test('SessionBootstrap hydration and resumeEventsAfterEngineUnloadRejected mirror active nickname without disk write', () async {
+      final events = StreamController<CoreEvent>.broadcast(sync: true);
+      final base = _sampleHydration(
+        state: const CoreSessionState.disconnected(),
+      );
+      final initialHydration = SessionHydrationView(
+        state: const CoreSessionState.disconnected(),
+        connectionEpoch: 0,
+        activeServerId: null,
+        servers: base.servers,
+        identities: const IdentityListView(
+          activeIdentityId: 'id-alt',
+          identities: <IdentityView>[
+            IdentityView(
+              id: 'id-main',
+              nickname: 'MainNick',
+              sha1Uid: 'sha1-main',
+              sha256Uid: 'sha256-main',
+              securityLevel: 8,
+              createdAt: 1000,
+            ),
+            IdentityView(
+              id: 'id-alt',
+              nickname: 'HydratedNick',
+              sha1Uid: 'sha1-alt',
+              sha256Uid: 'sha256-alt',
+              securityLevel: 12,
+              createdAt: 2000,
+            ),
+          ],
+        ),
+        serverIcons: base.serverIcons,
+        channels: const [],
+        clients: const [],
+        messages: const [],
+        latestMessageSeq: 0,
+        voice: base.voice,
+        speaking: Int32List(0),
+        selfSpeaking: false,
+        streams: const [],
+        network: null,
+        powerMode: CorePowerMode.foreground,
+        activeTransferCount: 0,
+        soundCues: base.soundCues,
+      );
+      final resumedHydration = SessionHydrationView(
+        state: const CoreSessionState.disconnected(),
+        connectionEpoch: 0,
+        activeServerId: null,
+        servers: base.servers,
+        identities: const IdentityListView(
+          activeIdentityId: 'id-main',
+          identities: <IdentityView>[
+            IdentityView(
+              id: 'id-main',
+              nickname: 'ResumedNick',
+              sha1Uid: 'sha1-main',
+              sha256Uid: 'sha256-main',
+              securityLevel: 8,
+              createdAt: 1000,
+            ),
+          ],
+        ),
+        serverIcons: base.serverIcons,
+        channels: const [],
+        clients: const [],
+        messages: const [],
+        latestMessageSeq: 0,
+        voice: base.voice,
+        speaking: Int32List(0),
+        selfSpeaking: false,
+        streams: const [],
+        network: null,
+        powerMode: CorePowerMode.foreground,
+        activeTransferCount: 0,
+        soundCues: base.soundCues,
+      );
+
+      var diskSaves = 0;
+      final store = PreferencesStore.inMemory(
+        preferences: const SessionPreferences(nickname: 'StaleNick'),
+        ffiSaver: ({required String uiJson, bool? noiseSuppression}) async {
+          diskSaves++;
+          return uiJson;
+        },
+      );
+      final core = _FakeCoreSession(
+        hydrationResult: resumedHydration,
+        eventsController: events,
+      );
+      final bootstrap = SessionBootstrap.fromHydration(
+        initialHydration,
+        reattached: true,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          preferencesStoreProvider.overrideWithValue(store),
+          sessionBootstrapProvider.overrideWithValue(bootstrap),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await events.close();
+      });
+
+      // Pre-read preferencesProvider before sessionViewProvider initializes.
+      expect(container.read(preferencesProvider).nickname, 'StaleNick');
+      container.read(sessionViewProvider);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(container.read(preferencesProvider).nickname, 'HydratedNick');
+      expect(diskSaves, 0);
+
+      // Suspend and resume after rejected engine unload: mirrors resumed active nickname.
+      final controller = container.read(sessionViewProvider.notifier);
+      await controller.suspendEventsForEngineUnload();
+      await controller.resumeEventsAfterEngineUnloadRejected();
+      expect(container.read(preferencesProvider).nickname, 'ResumedNick');
+      expect(diskSaves, 0);
     });
   });
 }

@@ -508,6 +508,7 @@ class _ChatImageStackDeckState extends State<ChatImageStackDeck>
                                 height: cardHeight,
                                 cacheWidth: decodeWidth,
                                 fit: BoxFit.cover,
+                                preferThumbnail: true,
                               ),
                               if (dimAlpha > 0.005)
                                 ColoredBox(
@@ -645,6 +646,7 @@ class _ChatImageStackDeckState extends State<ChatImageStackDeck>
                                     height: cardHeight,
                                     cacheWidth: decodeWidth,
                                     fit: BoxFit.cover,
+                                    preferThumbnail: true,
                                   ),
                                 ),
                               ),

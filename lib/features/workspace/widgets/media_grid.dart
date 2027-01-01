@@ -132,6 +132,7 @@ class _MediaTile extends StatelessWidget {
                     height: double.infinity,
                     cacheWidth: maxDecodeWidth,
                     fit: BoxFit.cover,
+                    preferThumbnail: true,
                   );
                 },
               ),

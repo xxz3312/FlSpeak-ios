@@ -28,12 +28,17 @@ final _png = base64Decode(
 );
 
 class _MockImageApi extends FakeRustLibApi {
+  final fetchedUrls = <String>[];
+
   @override
   Future<Uint8List> crateApiSessionFetchImage({
     required String url,
     required bool allowUntrustedNetwork,
     required bool bypassNegativeCache,
-  }) async => _png;
+  }) async {
+    fetchedUrls.add(url);
+    return _png;
+  }
 }
 
 class _FakePathProvider extends PathProviderPlatform {
@@ -641,6 +646,42 @@ void main() {
         expect(container.read(noticeCenterProvider), isNotEmpty);
         final leftovers = await tester.runAsync(() => tempRoot.list().toList());
         expect(leftovers, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'stacked cloud images prefer t_ thumbnails in deck and open viewer with p_ original URL',
+      (tester) async {
+        const p1 =
+            'https://i.146514.xyz/202612/p_11111111111111111111111111111111.webp';
+        const t1 =
+            'https://i.146514.xyz/202612/t_11111111111111111111111111111111.webp';
+        const p2 =
+            'https://i.146514.xyz/202612/p_22222222222222222222222222222222.webp';
+        const t2 =
+            'https://i.146514.xyz/202612/t_22222222222222222222222222222222.webp';
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+        api.fetchedUrls.clear();
+
+        await pumpChat(
+          tester,
+          messages: [
+            _msg(from: 'Alice', text: p1, at: DateTime(2026, 1, 1, 9, 0)),
+            _msg(from: 'Alice', text: p2, at: DateTime(2026, 1, 1, 9, 1)),
+          ],
+        );
+
+        expect(api.fetchedUrls, containsAll(<String>[t1, t2]));
+        expect(api.fetchedUrls, isNot(contains(p1)));
+        expect(api.fetchedUrls, isNot(contains(p2)));
+
+        api.fetchedUrls.clear();
+        await tester.tap(find.byKey(const ValueKey('image-stack-front-0')));
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(MediaViewer), findsOneWidget);
+        expect(api.fetchedUrls, contains(p2));
       },
     );
   });

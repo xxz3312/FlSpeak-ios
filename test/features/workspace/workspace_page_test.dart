@@ -30,6 +30,7 @@ import 'package:flspeak/features/workspace/widgets/channel_pane.dart';
 import 'package:flspeak/features/workspace/widgets/chat_pane.dart';
 import 'package:flspeak/features/workspace/widgets/chat_scope_picker.dart';
 import 'package:flspeak/features/workspace/widgets/member_avatar.dart';
+import 'package:flspeak/features/workspace/widgets/screen_share_picker_dialog.dart';
 import 'package:flspeak/features/workspace/workspace_page.dart';
 import 'package:flspeak/features/workspace/workspace_shell.dart';
 import 'package:flspeak/features/workspace/workspace_state.dart';
@@ -40,6 +41,8 @@ import 'package:flspeak/widgets/monogram.dart';
 import 'package:flspeak/widgets/prism.dart';
 import 'package:flspeak/widgets/remote_image.dart';
 import 'package:flspeak/widgets/scaffold/scaffold.dart' as app_scaffold;
+
+import '../../support/fake_android_app_lifecycle.dart';
 
 final _zh = lookupAppLocalizations(const Locale('zh'));
 
@@ -343,12 +346,20 @@ class _FakeWidgetWebRtcBindings extends WebRtcBindings {
 }
 
 class _Session extends SessionController {
+  _Session({this.screenShareSupported = true});
+
+  final bool screenShareSupported;
+
   @override
-  SessionView build() => const SessionView(
-    state: CoreSessionState.connected(clientId: 1, channelId: 5),
+  SessionView build() => SessionView(
+    state: CoreSessionState.connected(
+      clientId: 1,
+      channelId: 5,
+      screenShareSupported: screenShareSupported,
+    ),
     activeServerId: 'test',
     connectionEpoch: 1,
-    channels: [
+    channels: const [
       ChannelView(
         id: 5,
         parentId: 0,
@@ -364,7 +375,7 @@ class _Session extends SessionController {
         order: 0,
       ),
     ],
-    clients: [
+    clients: const [
       ClientView(id: 1, nickname: 'Me', uid: 'uid-me', channelId: 5),
       ClientView(id: 2, nickname: 'Alice', uid: 'uid-alice', channelId: 5),
     ],
@@ -392,11 +403,18 @@ class _ConnectingSession extends _Session {
   );
 }
 
+class _ActiveStreamPublisher extends StreamPublisherController {
+  @override
+  StreamPublisherState build() => const StreamPublisherState(isSharing: true);
+}
+
 Future<ProviderContainer> _mount(
   WidgetTester tester, {
   Size size = const Size(1000, 800),
   _Core? core,
   _FakeWidgetWebRtcBindings? bindings,
+  bool screenShareSupported = true,
+  bool initiallySharing = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -405,8 +423,13 @@ Future<ProviderContainer> _mount(
   final container = ProviderContainer(
     overrides: [
       coreSessionProvider.overrideWithValue(core ?? _Core()),
+      androidAppLifecycleProvider.overrideWithValue(FakeAndroidAppLifecycle()),
       if (bindings != null) webRtcBindingsProvider.overrideWithValue(bindings),
-      sessionViewProvider.overrideWith(_Session.new),
+      sessionViewProvider.overrideWith(
+        () => _Session(screenShareSupported: screenShareSupported),
+      ),
+      if (initiallySharing)
+        streamPublisherProvider.overrideWith(_ActiveStreamPublisher.new),
     ],
   );
   addTearDown(container.dispose);
@@ -434,6 +457,8 @@ Future<ProviderContainer> _mountChannelPanel(
   required _FakeWidgetWebRtcBindings bindings,
   AndroidSessionServiceGateway? androidService,
   PreferencesStore? prefsStore,
+  bool screenShareSupported = true,
+  bool initiallySharing = false,
 }) async {
   tester.view.physicalSize = const Size(1000, 800);
   tester.view.devicePixelRatio = 1;
@@ -447,7 +472,11 @@ Future<ProviderContainer> _mountChannelPanel(
         androidSessionServiceProvider.overrideWithValue(androidService),
       if (prefsStore != null)
         preferencesStoreProvider.overrideWithValue(prefsStore),
-      sessionViewProvider.overrideWith(_Session.new),
+      sessionViewProvider.overrideWith(
+        () => _Session(screenShareSupported: screenShareSupported),
+      ),
+      if (initiallySharing)
+        streamPublisherProvider.overrideWith(_ActiveStreamPublisher.new),
     ],
   );
   addTearDown(container.dispose);
@@ -2324,6 +2353,75 @@ void main() {
     },
   );
 
+  testWidgets(
+    'desktop and compact screen share toggles stay visible and post unsupported notice when server lacks STREAM_P2P',
+    (tester) async {
+      // Desktop voice status card keeps toggle visible and routes tap to NoticeCenter.
+      final desktopCore = _Core();
+      final desktopBindings = _FakeWidgetWebRtcBindings();
+      final desktopContainer = await _mountChannelPanel(
+        tester,
+        core: desktopCore,
+        bindings: desktopBindings,
+        screenShareSupported: false,
+      );
+      final desktopToggle = find.byKey(
+        const ValueKey('voice-screen-share-toggle'),
+      );
+      expect(desktopToggle, findsOneWidget);
+
+      await tester.tap(desktopToggle);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ScreenSharePickerSheet), findsNothing);
+      expect(desktopBindings.desktopSourceRequests, 0);
+      expect(desktopBindings.lastDisplayMediaConstraints, isNull);
+      expect(desktopCore.startedShares, isEmpty);
+      final desktopNotices = desktopContainer.read(noticeCenterProvider);
+      expect(desktopNotices, hasLength(1));
+      expect(desktopNotices.single.code, NoticeCode.screenShareUnsupported);
+      expect(desktopNotices.single.tone, NoticeTone.info);
+
+      // Compact layout keeps toggle visible and routes tap to NoticeCenter.
+      final compactContainer = await _mount(
+        tester,
+        size: const Size(390, 844),
+        screenShareSupported: false,
+      );
+      final compactToggle = find.byKey(
+        const ValueKey('compact-screen-share-toggle'),
+      );
+      expect(compactToggle, findsOneWidget);
+
+      await tester.tap(compactToggle);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ScreenSharePickerSheet), findsNothing);
+      final compactNotices = compactContainer.read(noticeCenterProvider);
+      expect(compactNotices, hasLength(1));
+      expect(compactNotices.single.code, NoticeCode.screenShareUnsupported);
+      expect(compactNotices.single.tone, NoticeTone.info);
+
+      // Active publisher keeps both desktop and compact toggles visible to allow stopping.
+      await _mountChannelPanel(
+        tester,
+        core: _Core(),
+        bindings: _FakeWidgetWebRtcBindings(),
+        screenShareSupported: false,
+        initiallySharing: true,
+      );
+      expect(desktopToggle, findsOneWidget);
+
+      await _mount(
+        tester,
+        size: const Size(390, 844),
+        screenShareSupported: false,
+        initiallySharing: true,
+      );
+      expect(compactToggle, findsOneWidget);
+    },
+  );
+
   for (final size in [const Size(380, 600), const Size(360, 700)]) {
     testWidgets(
       'workspace shell and chat view render without overflow at ${size.width.toInt()}x${size.height.toInt()}',
@@ -2380,4 +2478,164 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'desktop ChannelPanel scrolls PrismListView under FloatingHeader while clearing header initially',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final session = _Session();
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(_Core()),
+          sessionViewProvider.overrideWith(() => session),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            locale: const Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) =>
+                PrismRootScope(brightness: Brightness.light, child: child!),
+            home: const Scaffold(
+              body: SizedBox(width: 288, height: 600, child: ChannelPanel()),
+            ),
+          ),
+        ),
+      );
+      session.publishView(
+        SessionView(
+          state: const CoreSessionState.connected(clientId: 1, channelId: 1),
+          activeServerId: 'srv-1',
+          connectionEpoch: 1,
+          channels: [
+            for (var i = 1; i <= 24; i++)
+              ChannelView(
+                id: i,
+                parentId: 0,
+                name: '频道 $i',
+                description: '',
+                order: i,
+              ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final headerFinder = find.byType(FloatingHeader);
+      final listFinder = find.byType(PrismListView);
+      expect(headerFinder, findsOneWidget);
+      expect(listFinder, findsOneWidget);
+
+      final headerRect = tester.getRect(headerFinder);
+      final listRect = tester.getRect(listFinder);
+      expect(listRect.top, headerRect.top);
+      final firstChannelFinder = find.descendant(
+        of: listFinder,
+        matching: find.text('频道 1'),
+      );
+      expect(
+        tester.getRect(firstChannelFinder).top,
+        greaterThanOrEqualTo(headerRect.bottom),
+      );
+
+      await tester.drag(listFinder, const Offset(0, -80));
+      await tester.pumpAndSettle();
+
+      final firstChannelRect = tester.getRect(firstChannelFinder);
+      expect(firstChannelRect.top, lessThan(headerRect.bottom));
+      expect(firstChannelRect.bottom, greaterThan(headerRect.top));
+    },
+  );
+
+  testWidgets(
+    'compact channel members strip shows ServerQuery badge and suppresses local mute and audio hardware flags',
+    (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('zh'));
+      final container = await _mount(tester, size: const Size(390, 844));
+      final session = container.read(sessionViewProvider.notifier) as _Session;
+      const queryPeer = ClientView(
+        id: 30,
+        nickname: 'serveradmin',
+        uid: 'uid-query-30',
+        channelId: 1,
+        isServerQuery: true,
+        hasInputHardware: false,
+        hasOutputHardware: false,
+        inputMuted: true,
+        outputMuted: true,
+      );
+      session.publishView(
+        const SessionView(
+          state: CoreSessionState.connected(clientId: 1, channelId: 1),
+          activeServerId: 'srv-1',
+          connectionEpoch: 1,
+          channels: [
+            ChannelView(id: 1, parentId: 0, name: 'Lobby', description: ''),
+          ],
+          clients: [
+            ClientView(id: 1, nickname: 'Self', uid: 'uid-self', channelId: 1),
+            queryPeer,
+          ],
+          memberAudioByUid: {
+            'uid-query-30': CoreMemberAudioOverride(
+              uid: 'uid-query-30',
+              volumeOffsetPercent: -40,
+              muted: true,
+            ),
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final queryChip = find.byKey(const ValueKey(30));
+      expect(queryChip, findsOneWidget);
+      expect(
+        find.descendant(
+          of: queryChip,
+          matching: find.byIcon(Icons.terminal_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: queryChip,
+          matching: find.bySemanticsLabel(
+            RegExp(RegExp.escape(l10n.clientTypeServerQuery)),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: queryChip,
+          matching: find.byIcon(Icons.voice_over_off_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: queryChip,
+          matching: find.byIcon(Icons.mic_external_off_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: queryChip,
+          matching: find.byIcon(Icons.volume_off_outlined),
+        ),
+        findsNothing,
+      );
+    },
+  );
 }

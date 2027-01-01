@@ -12,13 +12,16 @@ import 'package:material_ui/material_ui.dart'
         TextButton;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
-import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'package:flspeak/core/models.dart';
 import 'package:flspeak/core/notices.dart';
+import 'package:flspeak/core/platform/android_app_lifecycle.dart';
+import 'package:flspeak/core/power_mode.dart';
 import 'package:flspeak/core/providers.dart';
 import 'package:flspeak/core/stream_publisher.dart';
 import 'package:flspeak/core/stream_viewer.dart';
@@ -27,6 +30,8 @@ import 'package:flspeak/l10n/app_localizations.dart';
 import 'package:flspeak/localization.dart';
 import 'package:flspeak/theme/app_theme.dart';
 import 'package:flspeak/widgets/prism.dart';
+
+import '../../../support/fake_android_app_lifecycle.dart';
 
 class _ViewerCore extends Fake implements CoreSession {
   final kickedViewers = <int>[];
@@ -312,7 +317,11 @@ class _FakeBindings extends WebRtcBindings {
 class _ViewerSession extends SessionController {
   @override
   SessionView build() => const SessionView(
-    state: CoreSessionState.connected(clientId: 1, channelId: 5),
+    state: CoreSessionState.connected(
+      clientId: 1,
+      channelId: 5,
+      screenShareSupported: true,
+    ),
     activeServerId: 'test',
     connectionEpoch: 1,
     clients: [
@@ -345,9 +354,11 @@ Future<ProviderContainer> _mountViewerPane(
   WidgetTester tester, {
   required _FakeBindings bindings,
   _ViewerCore? core,
+  AndroidAppLifecycleGateway? lifecycle,
   Brightness brightness = Brightness.light,
   Locale locale = const Locale('zh'),
   Size size = const Size(900, 700),
+  bool disableAnimations = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -359,6 +370,8 @@ Future<ProviderContainer> _mountViewerPane(
       coreSessionProvider.overrideWithValue(core ?? _ViewerCore()),
       webRtcBindingsProvider.overrideWithValue(bindings),
       sessionViewProvider.overrideWith(_ViewerSession.new),
+      if (lifecycle != null)
+        androidAppLifecycleProvider.overrideWithValue(lifecycle),
     ],
   );
   addTearDown(container.dispose);
@@ -371,8 +384,11 @@ Future<ProviderContainer> _mountViewerPane(
         locale: locale,
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        builder: (context, child) =>
-            PrismRootScope(brightness: brightness, child: child!),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: disableAnimations),
+          child: PrismRootScope(brightness: brightness, child: child!),
+        ),
         home: const _StreamViewerHost(),
       ),
     ),
@@ -618,7 +634,7 @@ void main() {
   );
 
   testWidgets(
-    'publisher banner shows mid-stream mute toggle when sharing audio and hides it after audio ends',
+    'publisher banner omits speaker mute toggle when sharing audio and emits notice if audio ends',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -648,66 +664,6 @@ void main() {
           .handlePublished(streamId: 'pub-audio');
       await tester.pump();
 
-      final pubMuteFinder = find.byKey(
-        const ValueKey('stream-publisher-audio-mute-toggle'),
-      );
-      expect(pubMuteFinder, findsOneWidget);
-      expect(
-        find.bySemanticsLabel(zh.streamPublisherMuteAudio),
-        findsOneWidget,
-      );
-      expect(bindings.lastCapturedStream?.audioTrack?.enabled, isTrue);
-
-      // Mute shared audio mid-stream.
-      await tester.tap(pubMuteFinder);
-      await tester.pump();
-      expect(container.read(streamPublisherProvider).isAudioMuted, isTrue);
-      expect(bindings.lastCapturedStream?.audioTrack?.enabled, isFalse);
-      expect(
-        find.bySemanticsLabel(zh.streamPublisherUnmuteAudio),
-        findsOneWidget,
-      );
-
-      // Unmute shared audio mid-stream.
-      await tester.tap(pubMuteFinder);
-      await tester.pump();
-      expect(container.read(streamPublisherProvider).isAudioMuted, isFalse);
-      expect(bindings.lastCapturedStream?.audioTrack?.enabled, isTrue);
-
-      // When shared audio track ends unexpectedly, hide mute button and emit notice.
-      bindings.lastCapturedStream?.audioTrack?.onEnded?.call();
-      await tester.pump();
-
-      expect(container.read(streamPublisherProvider).isAudioEnded, isTrue);
-      expect(pubMuteFinder, findsNothing);
-      expect(
-        container.read(noticeCenterProvider).first.code,
-        NoticeCode.screenShareAudioEnded,
-      );
-    },
-  );
-
-  testWidgets(
-    'publisher banner hides audio mute toggle when sharing video only',
-    (tester) async {
-      final bindings = _FakeBindings(
-        capabilities: ScreenAudioCapabilities.unsupported,
-      );
-      final container = await _mountViewerPane(tester, bindings: bindings);
-
-      final started = await container
-          .read(sessionViewProvider.notifier)
-          .startScreenShare(
-            sourceId: 'screen:1',
-            sourceName: 'Display 1',
-            audio: false,
-          );
-      expect(started, isTrue);
-      container
-          .read(streamPublisherProvider.notifier)
-          .handlePublished(streamId: 'pub-video');
-      await tester.pump();
-
       expect(
         find.byKey(const ValueKey('stream-publisher-banner')),
         findsOneWidget,
@@ -715,6 +671,19 @@ void main() {
       expect(
         find.byKey(const ValueKey('stream-publisher-audio-mute-toggle')),
         findsNothing,
+      );
+      expect(find.byIcon(Icons.volume_up_rounded), findsNothing);
+      expect(find.byIcon(Icons.volume_off_rounded), findsNothing);
+      expect(bindings.lastCapturedStream?.audioTrack?.enabled, isTrue);
+
+      // When shared audio track ends unexpectedly, mark audio ended and emit notice.
+      bindings.lastCapturedStream?.audioTrack?.onEnded?.call();
+      await tester.pump();
+
+      expect(container.read(streamPublisherProvider).isAudioEnded, isTrue);
+      expect(
+        container.read(noticeCenterProvider).first.code,
+        NoticeCode.screenShareAudioEnded,
       );
     },
   );
@@ -747,12 +716,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final buttonGroup = find.byType(TonalButtonGroup);
       final viewerChip = find.byKey(
         const ValueKey('stream-publisher-viewer-count'),
       );
+      final previewToggle = find.byKey(
+        const ValueKey('stream-publisher-preview-toggle'),
+      );
+      expect(
+        find.descendant(of: buttonGroup, matching: viewerChip),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: buttonGroup, matching: previewToggle),
+        findsOneWidget,
+      );
       expect(
         tester.getSize(viewerChip).height,
-        tester.getSize(find.byType(TonalButtonGroup)).height,
+        tester.getSize(buttonGroup).height,
       );
       expect(
         find.descendant(of: viewerChip, matching: find.text('1')),
@@ -866,6 +847,466 @@ void main() {
       }
       expect(find.text('60 fps'), findsOneWidget);
       expect(find.text('2.5 Mbps'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'stream banners omit redundant sharing subtitle, align title with leading icon, and expose member watch semantics',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final zh = lookupAppLocalizations(const Locale('zh'));
+        final bindings = _FakeBindings();
+        final container = await _mountViewerPane(
+          tester,
+          bindings: bindings,
+          locale: const Locale('zh'),
+        );
+
+        final session =
+            container.read(sessionViewProvider.notifier) as _ViewerSession;
+        session.publishStreams(const [
+          StreamView(
+            id: 'stream-alice',
+            clientId: 2,
+            name: 'Alice Desktop',
+            hasAudio: false,
+          ),
+        ]);
+        await tester.pump();
+
+        final remoteBanner = find.byKey(
+          const ValueKey('stream-banner-stream-alice'),
+        );
+        expect(remoteBanner, findsOneWidget);
+        expect(find.text(zh.streamSharing), findsNothing);
+        expect(find.text(zh.streamWatching), findsNothing);
+
+        final iconFinder = find.descendant(
+          of: remoteBanner,
+          matching: find.byIcon(Icons.screen_share_rounded),
+        );
+        final titleFinder = find.descendant(
+          of: remoteBanner,
+          matching: find.text('Alice'),
+        );
+        expect(iconFinder, findsOneWidget);
+        expect(titleFinder, findsOneWidget);
+        expect(
+          (tester.getCenter(titleFinder).dy - tester.getCenter(iconFinder).dy)
+              .abs(),
+          lessThanOrEqualTo(1.0),
+        );
+
+        final watchButton = find.byKey(
+          const ValueKey('stream-watch-stream-alice'),
+        );
+        expect(
+          find.bySemanticsLabel(zh.streamWatchMember('Alice')),
+          findsOneWidget,
+        );
+        expect(
+          tester.getSemantics(watchButton).label,
+          zh.streamWatchMember('Alice'),
+        );
+
+        // Publisher banner also omits redundant subtitle and aligns source name with leading icon.
+        final started = await container
+            .read(sessionViewProvider.notifier)
+            .startScreenShare(
+              sourceId: 'screen:1',
+              sourceName: 'Display 1',
+              audio: false,
+            );
+        expect(started, isTrue);
+        container
+            .read(streamPublisherProvider.notifier)
+            .handlePublished(streamId: 'pub-1');
+        await tester.pump();
+
+        final publisherBanner = find.byKey(
+          const ValueKey('stream-publisher-banner'),
+        );
+        expect(publisherBanner, findsOneWidget);
+        expect(find.text(zh.streamPublishing), findsNothing);
+        final pubIcon = find.descendant(
+          of: publisherBanner,
+          matching: find.byIcon(Icons.screen_share_rounded),
+        );
+        final pubTitle = find.descendant(
+          of: publisherBanner,
+          matching: find.text('Display 1'),
+        );
+        expect(
+          (tester.getCenter(pubTitle).dy - tester.getCenter(pubIcon).dy).abs(),
+          lessThanOrEqualTo(1.0),
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  Future<void> enterFullscreenStream(
+    WidgetTester tester,
+    ProviderContainer container,
+    _FakeBindings bindings, {
+    bool hasAudio = true,
+  }) async {
+    final stream = StreamView(
+      id: 'stream-fs',
+      clientId: 2,
+      name: 'Alice Fullscreen',
+      hasAudio: hasAudio,
+    );
+    (container.read(sessionViewProvider.notifier) as _ViewerSession)
+        .publishStreams([stream]);
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('stream-watch-stream-fs')));
+    await tester.pump();
+    await container
+        .read(streamViewerProvider.notifier)
+        .handleOffer(
+          streamId: 'stream-fs',
+          sourceClientId: 2,
+          sdp: _sampleOfferSdp,
+        );
+    bindings.peers.single.onAddStream?.call(
+      _FakeMediaStream(withAudio: hasAudio),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('stream-fullscreen-toggle')));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  AnimatedOpacity fullscreenControlsOpacity(WidgetTester tester) =>
+      tester.widget<AnimatedOpacity>(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('stream-fullscreen-controls')),
+              matching: find.byType(AnimatedOpacity),
+            )
+            .first,
+      );
+
+  AnimatedSlide fullscreenControlsSlide(WidgetTester tester) =>
+      tester.widget<AnimatedSlide>(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('stream-fullscreen-controls')),
+              matching: find.byType(AnimatedSlide),
+            )
+            .first,
+      );
+
+  MouseRegion fullscreenStageMouseRegion(WidgetTester tester) =>
+      tester.widget<MouseRegion>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('stream-fullscreen-stage')),
+              matching: find.byType(MouseRegion),
+            )
+            .first,
+      );
+
+  testWidgets(
+    'fullscreen controls auto-hide after inactivity without rebuilding video canvas and reveal on mouse movement',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final bindings = _FakeBindings();
+        final container = await _mountViewerPane(
+          tester,
+          bindings: bindings,
+          locale: const Locale('en'),
+        );
+        await enterFullscreenStream(tester, container, bindings);
+
+        final exitFinder = find.byKey(
+          const ValueKey('stream-fullscreen-exit-button'),
+        );
+        final videoView = find.byType(RTCVideoView);
+        final videoElement = tester.element(videoView);
+        final videoRenderObject = videoElement.renderObject;
+
+        final exitSemanticsFinder = find.semantics.byLabel(
+          en.streamExitFullscreen,
+        );
+
+        // Visible and interactive immediately upon entering fullscreen (inline
+        // banner + fullscreen overlay both expose exit-fullscreen semantics).
+        expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+        expect(fullscreenControlsSlide(tester).offset, Offset.zero);
+        expect(exitFinder.hitTestable(), findsOneWidget);
+        expect(fullscreenStageMouseRegion(tester).cursor, MouseCursor.defer);
+        expect(exitSemanticsFinder, findsExactly(2));
+
+        // Still visible before the 3-second inactivity delay elapses.
+        await tester.pump(const Duration(seconds: 2));
+        expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+        expect(exitFinder.hitTestable(), findsOneWidget);
+
+        // Auto-hides after 3 seconds and stops blocking hits or semantics.
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(fullscreenControlsOpacity(tester).opacity, 0.0);
+        expect(fullscreenControlsSlide(tester).offset.dy, greaterThan(0.0));
+        expect(exitFinder.hitTestable(), findsNothing);
+        expect(
+          fullscreenStageMouseRegion(tester).cursor,
+          SystemMouseCursors.none,
+        );
+        expect(exitSemanticsFinder, findsOne);
+        expect(tester.element(videoView), same(videoElement));
+        expect(tester.element(videoView).renderObject, same(videoRenderObject));
+
+        // Mouse movement over the stage wakes controls and cursor.
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: const Offset(200, 200));
+        await tester.pump();
+        await mouse.moveTo(const Offset(240, 200));
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+        expect(exitFinder.hitTestable(), findsOneWidget);
+        expect(exitSemanticsFinder, findsExactly(2));
+        expect(fullscreenStageMouseRegion(tester).cursor, MouseCursor.defer);
+        expect(tester.element(videoView), same(videoElement));
+
+        // Let controls hide again, then verify a zero-delta hover at the exact
+        // same position does not spuriously wake them.
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(fullscreenControlsOpacity(tester).opacity, 0.0);
+
+        await mouse.moveTo(const Offset(240, 200));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(fullscreenControlsOpacity(tester).opacity, 0.0);
+
+        // Actual pointer movement reveals them again.
+        await mouse.moveTo(const Offset(260, 210));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'fullscreen controls stay visible while hovered or dragged and toggle on canvas tap',
+    (tester) async {
+      final bindings = _FakeBindings();
+      final container = await _mountViewerPane(
+        tester,
+        bindings: bindings,
+        locale: const Locale('en'),
+      );
+      await enterFullscreenStream(tester, container, bindings);
+
+      final controlsFinder = find.byKey(
+        const ValueKey('stream-fullscreen-controls'),
+      );
+      final exitFinder = find.byKey(
+        const ValueKey('stream-fullscreen-exit-button'),
+      );
+      final sliderFinder = find.byKey(
+        const ValueKey('stream-fullscreen-volume-slider'),
+      );
+
+      // Hovering over the control capsule pauses auto-hide indefinitely.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: const Offset(200, 200));
+      await tester.pump();
+      await mouse.moveTo(tester.getCenter(controlsFinder));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+      expect(exitFinder.hitTestable(), findsOneWidget);
+
+      // Leaving the capsule resumes auto-hide.
+      await mouse.moveTo(const Offset(200, 180));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(fullscreenControlsOpacity(tester).opacity, 0.0);
+
+      // Tapping the video canvas reveals controls; tapping again hides immediately.
+      await tester.tapAt(const Offset(450, 200));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+
+      // Tapping non-button space inside the capsule does not fall through to hide.
+      final controlsRect = tester.getRect(controlsFinder);
+      await tester.tapAt(
+        Offset(controlsRect.left + 14, controlsRect.center.dy),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+
+      // Dragging the volume slider outside the capsule bounds keeps controls visible
+      // until release.
+      final touch = await tester.startGesture(tester.getCenter(sliderFinder));
+      await tester.pump();
+      await touch.moveTo(const Offset(450, 120));
+      await tester.pump(const Duration(seconds: 5));
+      expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+
+      await touch.up();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(fullscreenControlsOpacity(tester).opacity, 0.0);
+
+      // Right-click while hidden still opens the stream stats context menu.
+      await tester.tapAt(
+        const Offset(450, 200),
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text(en.streamQualityStats), findsOneWidget);
+      await tester.tap(find.text(en.streamQualityStats));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('stream-quality-overlay')),
+        findsOneWidget,
+      );
+
+      // Dismiss the checked context menu, then tap canvas to toggle controls.
+      await tester.tapAt(const Offset(100, 100));
+      await tester.pumpAndSettle();
+
+      await tester.tapAt(const Offset(450, 200));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+
+      await tester.tapAt(const Offset(450, 200));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(fullscreenControlsOpacity(tester).opacity, 0.0);
+    },
+  );
+
+  testWidgets(
+    'fullscreen controls cancel auto-hide timer during background sleep and honor reduced motion',
+    (tester) async {
+      final bindings = _FakeBindings();
+      final container = await _mountViewerPane(
+        tester,
+        bindings: bindings,
+        disableAnimations: true,
+      );
+      await enterFullscreenStream(tester, container, bindings);
+
+      // Entering background sleep cancels the pending auto-hide timer.
+      container
+          .read(appPowerModeProvider.notifier)
+          .updateLifecycleState(AppLifecycleState.hidden);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(fullscreenControlsOpacity(tester).opacity, 1.0);
+
+      // Returning to foreground re-arms auto-hide, and reduced motion snaps
+      // without slide offset or animation duration.
+      container
+          .read(appPowerModeProvider.notifier)
+          .updateLifecycleState(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      expect(fullscreenControlsOpacity(tester).opacity, 0.0);
+      expect(fullscreenControlsOpacity(tester).duration, Duration.zero);
+      expect(fullscreenControlsSlide(tester).offset, Offset.zero);
+      expect(
+        find
+            .byKey(const ValueKey('stream-fullscreen-exit-button'))
+            .hitTestable(),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'Android viewer keeps screen on across inline-fullscreen switch without flicker and toggles immersive system UI',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      final bindings = _FakeBindings();
+      final lifecycle = FakeAndroidAppLifecycle();
+      final container = await _mountViewerPane(
+        tester,
+        bindings: bindings,
+        lifecycle: lifecycle,
+      );
+
+      const stream = StreamView(
+        id: 'stream-android-keep-on',
+        clientId: 2,
+        name: 'Alice Android Screen',
+        hasAudio: false,
+      );
+      (container.read(sessionViewProvider.notifier) as _ViewerSession)
+          .publishStreams([stream]);
+      await tester.pump();
+
+      // Inline watching mounts _RemoteStreamBanner -> enables keep-screen-on, no immersive mode yet.
+      await tester.tap(
+        find.byKey(const ValueKey('stream-watch-stream-android-keep-on')),
+      );
+      await tester.pump();
+      await container
+          .read(streamViewerProvider.notifier)
+          .handleOffer(
+            streamId: 'stream-android-keep-on',
+            sourceClientId: 2,
+            sdp: _sampleOfferSdp,
+          );
+      bindings.peers.single.onAddStream?.call(
+        _FakeMediaStream(withAudio: false),
+      );
+      await tester.pump();
+
+      expect(lifecycle.keepScreenOnCalls, [true]);
+      expect(lifecycle.immersiveSystemUiCalls, isEmpty);
+
+      // Enter fullscreen -> banner stays mounted so keep-screen-on does not flicker,
+      // and Android enters immersive mode.
+      await tester.tap(find.byKey(const ValueKey('stream-fullscreen-toggle')));
+      await tester.pump();
+      await tester.pump();
+      expect(lifecycle.keepScreenOnCalls, [true]);
+      expect(lifecycle.immersiveSystemUiCalls, [true]);
+
+      // Exit fullscreen -> exits immersive mode while keep-screen-on stays enabled.
+      await tester.tap(
+        find.byKey(const ValueKey('stream-fullscreen-exit-button')),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(lifecycle.keepScreenOnCalls, [true]);
+      expect(lifecycle.immersiveSystemUiCalls, [true, false]);
+
+      // Background turns keep-screen-on off; foreground restores it.
+      container
+          .read(appPowerModeProvider.notifier)
+          .updateLifecycleState(AppLifecycleState.hidden);
+      await tester.pump();
+      expect(lifecycle.keepScreenOnCalls, [true, false]);
+
+      container
+          .read(appPowerModeProvider.notifier)
+          .updateLifecycleState(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(lifecycle.keepScreenOnCalls, [true, false, true]);
+
+      // Unmounting the inline viewer widget releases keep-screen-on.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(lifecycle.keepScreenOnCalls, [true, false, true, false]);
     },
   );
 }

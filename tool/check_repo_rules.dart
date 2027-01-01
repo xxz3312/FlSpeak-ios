@@ -36,6 +36,7 @@ List<RuleViolation> scanRepository(Directory root) {
     ...checkDartRules(root),
     ...checkTestL10nRules(root),
     ...checkArbKeyParity(root),
+    ...checkNoticeCenterNoPeriods(root),
     ...checkPlatformSecurity(root),
     ...checkCiVersionConsistency(root),
     ...checkAppVersionConsistency(root),
@@ -500,11 +501,30 @@ List<RuleViolation> scanDartFile(String rawRel, String source) {
 
   checkPattern(
     RegExp(
-      r'\bFuture\.delayed\s*\(|\bscheduleMicrotask\s*\(|\bFuture\.microtask\s*\(|\bPriority\.idle\b',
+      r'\bFuture(?:<[^>]*>)?\.delayed\s*\(|\bscheduleMicrotask\s*\(|\bFuture(?:<[^>]*>)?\.microtask\s*\(|\bPriority\.idle\b',
     ),
     'dart-no-timing-hacks',
     'do not rely on Future.delayed, microtasks, or Priority.idle for ordering',
   );
+
+  if (rel != 'lib/core/platform/android_app_lifecycle.dart') {
+    checkPattern(
+      RegExp(
+        r'\bdefaultTargetPlatform\s*(?:==|!=)\s*TargetPlatform\.android\b',
+      ),
+      'dart-no-raw-android-platform-check',
+      'use isAndroidPlatform() from lib/core/platform/android_app_lifecycle.dart instead of raw defaultTargetPlatform checks',
+    );
+  }
+
+  if (rel != 'lib/core/platform/android_app_lifecycle.dart' &&
+      rel != 'lib/main.dart') {
+    checkPattern(
+      RegExp(r'\bSystemChrome\.setEnabledSystemUIMode\s*\('),
+      'dart-no-direct-system-ui-mode',
+      'route SystemChrome.setEnabledSystemUIMode through AndroidAppLifecycleGateway.setImmersiveSystemUi',
+    );
+  }
 
   if (rel == 'lib/core/providers.dart' ||
       rel.startsWith('lib/core/providers/')) {
@@ -722,13 +742,13 @@ int? _skipBalancedParens(String source, int openParen) {
 // ── 4. ARB localization key parity ──────────────────────────────────────────
 
 List<RuleViolation> checkArbKeyParity(Directory root) {
-  final enFile = File(p.join(root.path, 'arb', 'intl_en.arb'));
-  final zhFile = File(p.join(root.path, 'arb', 'intl_zh.arb'));
+  final enFile = File(p.join(root.path, 'assets', 'arb', 'intl_en.arb'));
+  final zhFile = File(p.join(root.path, 'assets', 'arb', 'intl_zh.arb'));
   if (!enFile.existsSync() || !zhFile.existsSync()) return const [];
   return scanArbPair(
-    'arb/intl_en.arb',
+    'assets/arb/intl_en.arb',
     enFile.readAsStringSync(),
-    'arb/intl_zh.arb',
+    'assets/arb/intl_zh.arb',
     zhFile.readAsStringSync(),
   );
 }
@@ -813,7 +833,7 @@ List<RuleViolation> scanArbPair(
             zhPath,
             1,
             'arb-glossary-avoided-term',
-            'key "$key" uses avoided glossary term (see GLOSSARY.md)',
+            'key "$key" uses avoided glossary term (see docs/GLOSSARY.md)',
           ),
         );
       }
@@ -825,7 +845,7 @@ List<RuleViolation> scanArbPair(
             zhPath,
             1,
             'arb-glossary-avoided-term',
-            'key "$key" uses avoided glossary term (see GLOSSARY.md)',
+            'key "$key" uses avoided glossary term (see docs/GLOSSARY.md)',
           ),
         );
       }
@@ -856,6 +876,338 @@ List<RuleViolation> scanArbPair(
   checkOrphanMetadata(enPath, enMap, enKeys);
   checkOrphanMetadata(zhPath, zhMap, zhKeys);
   return violations;
+}
+
+// ── 4b. NoticeCenter notification copy must not contain periods ─────────────
+
+final _noticePeriodPattern = RegExp(r'\u3002|\.(?:\s|$)');
+final _noticeCallPattern = RegExp(
+  r'(?:noticeCenterProvider\.notifier\)\s*\.\s*show|\b_notify(?:Failure)?)\s*\(',
+);
+final _noticeL10nBindingPattern = RegExp(
+  r'\b(?:final|var)\s+(?:AppLocalizations\s+)?([A-Za-z_]\w*)\s*=\s*(?:AppLocalizations\.of\b|ref\.read\s*\(\s*appLocalizationsProvider\s*\))',
+);
+final _noticeInlineL10nMemberPattern = RegExp(
+  r'(?:AppLocalizations\.of\s*\([^)]*\)|appLocalizationsProvider\s*\))\s*\.\s*([A-Za-z_]\w*)',
+);
+final _noticeHelperCallPattern = RegExp(r'\b([A-Za-z_]\w*)\s*\(');
+const _noticeVarAssignPrefix = r'\b(?:final|var)\s+(?:String\s+)?';
+
+List<RuleViolation> checkNoticeCenterNoPeriods(Directory root) {
+  final enFile = File(p.join(root.path, 'assets', 'arb', 'intl_en.arb'));
+  final zhFile = File(p.join(root.path, 'assets', 'arb', 'intl_zh.arb'));
+  if (!enFile.existsSync() || !zhFile.existsSync()) return const [];
+  final libDir = Directory(p.join(root.path, 'lib'));
+  final dartSources = <String, String>{};
+  if (libDir.existsSync()) {
+    for (final file in _filesWithExtension(libDir, '.dart')) {
+      final rel = _relPosix(file.path, root.path);
+      if (rel.startsWith('lib/l10n/')) continue;
+      dartSources[rel] = file.readAsStringSync();
+    }
+  }
+  return scanNoticeCenterPeriods(
+    dartSources,
+    'assets/arb/intl_en.arb',
+    enFile.readAsStringSync(),
+    'assets/arb/intl_zh.arb',
+    zhFile.readAsStringSync(),
+  );
+}
+
+List<RuleViolation> scanNoticeCenterPeriods(
+  Map<String, String> dartSources,
+  String enPath,
+  String enJson,
+  String zhPath,
+  String zhJson,
+) {
+  final violations = <RuleViolation>[];
+  final enMap = jsonDecode(enJson) as Map<String, dynamic>;
+  final zhMap = jsonDecode(zhJson) as Map<String, dynamic>;
+  final allArbKeys = <String>{
+    ...enMap.keys.where((k) => !k.startsWith('@')),
+    ...zhMap.keys.where((k) => !k.startsWith('@')),
+  };
+
+  final noticeKeys = <String>{
+    for (final key in allArbKeys)
+      if (key.startsWith('notice')) key,
+  };
+  final helperNames = <String>{'_resolveMessage'};
+
+  final strippedSources = <String, String>{};
+  final receiversByFile = <String, Set<String>>{};
+  for (final entry in dartSources.entries) {
+    final stripped = _stripComments(entry.value, isDart: true);
+    strippedSources[entry.key] = stripped;
+    final receivers = <String>{'l10n', '_l10n', 'localizations'};
+    for (final m in _noticeL10nBindingPattern.allMatches(stripped)) {
+      receivers.add(m.group(1)!);
+    }
+    receiversByFile[entry.key] = receivers;
+  }
+
+  void collectKeysAndHelpers(
+    String expr,
+    Set<String> receivers, {
+    required bool collectHelpers,
+  }) {
+    final masked = _maskStringLiterals(expr, isDart: true);
+    for (final m in _noticeInlineL10nMemberPattern.allMatches(masked)) {
+      final key = m.group(1)!;
+      if (allArbKeys.contains(key)) {
+        noticeKeys.add(key);
+      }
+    }
+    for (final recv in receivers) {
+      final memberPat = RegExp(
+        '\\b${RegExp.escape(recv)}\\s*\\.\\s*([A-Za-z_]\\w*)',
+      );
+      for (final m in memberPat.allMatches(masked)) {
+        final key = m.group(1)!;
+        if (allArbKeys.contains(key)) {
+          noticeKeys.add(key);
+        }
+      }
+    }
+    if (collectHelpers) {
+      for (final m in _noticeHelperCallPattern.allMatches(masked)) {
+        final fn = m.group(1)!;
+        if (fn == 'if' ||
+            fn == 'switch' ||
+            fn == 'for' ||
+            fn == 'while' ||
+            fn == 'return' ||
+            fn == 'show' ||
+            fn == 'read' ||
+            fn == 'of' ||
+            allArbKeys.contains(fn)) {
+          continue;
+        }
+        // Skip method calls (preceded by '.') and constructors (UpperCamelCase).
+        if (m.start > 0 && masked[m.start - 1] == '.') continue;
+        final firstUnit = fn.codeUnitAt(0);
+        if (firstUnit >= 0x41 && firstUnit <= 0x5A) continue;
+        helperNames.add(fn);
+      }
+    }
+  }
+
+  for (final entry in dartSources.entries) {
+    final rel = _posix(entry.key);
+    final raw = entry.value;
+    final stripped = strippedSources[entry.key]!;
+    final receivers = receiversByFile[entry.key]!;
+    final masked = _maskStringLiterals(stripped, isDart: true);
+
+    for (final m in _noticeCallPattern.allMatches(masked)) {
+      // Skip declaration sites (`void _notify(...)` / `void _notifyFailure(...)`).
+      final prefix = masked.substring(0, m.start).trimRight();
+      if (prefix.endsWith('void') || prefix.endsWith('Future<void>')) {
+        continue;
+      }
+      final openParen = m.end - 1;
+      final closeEnd = _skipBalancedParens(stripped, openParen);
+      if (closeEnd == null) continue;
+      final args = stripped.substring(openParen + 1, closeEnd - 1);
+      final firstArg = _firstCallArgument(args).trim();
+      collectKeysAndHelpers(firstArg, receivers, collectHelpers: true);
+
+      // Direct non-empty string literal passed into NoticeCenter.
+      final literal = _matchStringLiteral(firstArg, 0, isDart: true);
+      if (literal != null &&
+          literal.end == firstArg.length &&
+          _noticePeriodPattern.hasMatch(literal.value)) {
+        violations.add(
+          RuleViolation(
+            rel,
+            _lineAt(raw, m.start),
+            'arb-notice-no-period',
+            'NoticeCenter literal message must not contain period punctuation',
+          ),
+        );
+      }
+
+      // Bare local identifier (e.g. `show(message)` or `_notify(text)`): resolve
+      // the nearest preceding `final/var <name> = ...;` assignment in the file.
+      if (RegExp(r'^[A-Za-z_]\w*$').hasMatch(firstArg)) {
+        final assignPat = RegExp(
+          '$_noticeVarAssignPrefix${RegExp.escape(firstArg)}\\s*=',
+        );
+        RegExpMatch? lastAssign;
+        for (final am in assignPat.allMatches(masked)) {
+          if (am.start < m.start) {
+            lastAssign = am;
+          } else {
+            break;
+          }
+        }
+        if (lastAssign != null) {
+          final stmtEnd = _scanDartStatementEnd(stripped, lastAssign.end);
+          final rhs = stripped.substring(lastAssign.end, stmtEnd);
+          collectKeysAndHelpers(rhs, receivers, collectHelpers: true);
+        }
+      }
+    }
+  }
+
+  // Expand helper functions transitively across lib/ sources.
+  final expandedHelpers = <String>{};
+  while (true) {
+    final pending = helperNames.difference(expandedHelpers);
+    if (pending.isEmpty) break;
+    for (final fn in pending) {
+      expandedHelpers.add(fn);
+      for (final entry in strippedSources.entries) {
+        final body = _extractDartFunctionBody(entry.value, fn);
+        if (body == null) continue;
+        collectKeysAndHelpers(
+          body,
+          receiversByFile[entry.key]!,
+          collectHelpers: true,
+        );
+      }
+    }
+  }
+
+  void checkArbMap(String path, String rawJson, Map<String, dynamic> map) {
+    final sortedKeys = noticeKeys.toList()..sort();
+    for (final key in sortedKeys) {
+      final value = map[key];
+      if (value is! String) continue;
+      if (_noticePeriodPattern.hasMatch(value)) {
+        violations.add(
+          RuleViolation(
+            path,
+            _arbKeyLine(rawJson, key),
+            'arb-notice-no-period',
+            'NoticeCenter message "$key" must not contain period punctuation',
+          ),
+        );
+      }
+    }
+  }
+
+  checkArbMap(enPath, enJson, enMap);
+  checkArbMap(zhPath, zhJson, zhMap);
+  return violations;
+}
+
+String _firstCallArgument(String args) {
+  var paren = 0;
+  var brace = 0;
+  var bracket = 0;
+  var i = 0;
+  while (i < args.length) {
+    final span = _matchStringLiteral(args, i, isDart: true);
+    if (span != null) {
+      i = span.end;
+      continue;
+    }
+    final ch = args[i];
+    if (ch == '(') {
+      paren++;
+    } else if (ch == ')') {
+      paren--;
+    } else if (ch == '{') {
+      brace++;
+    } else if (ch == '}') {
+      brace--;
+    } else if (ch == '[') {
+      bracket++;
+    } else if (ch == ']') {
+      bracket--;
+    } else if (ch == ',' && paren == 0 && brace == 0 && bracket == 0) {
+      return args.substring(0, i);
+    }
+    i++;
+  }
+  return args;
+}
+
+int _scanDartStatementEnd(String source, int start) {
+  var paren = 0;
+  var brace = 0;
+  var bracket = 0;
+  var i = start;
+  while (i < source.length) {
+    final span = _matchStringLiteral(source, i, isDart: true);
+    if (span != null) {
+      i = span.end;
+      continue;
+    }
+    final ch = source[i];
+    if (ch == '(') {
+      paren++;
+    } else if (ch == ')') {
+      paren--;
+    } else if (ch == '{') {
+      brace++;
+    } else if (ch == '}') {
+      brace--;
+    } else if (ch == '[') {
+      bracket++;
+    } else if (ch == ']') {
+      bracket--;
+    } else if (ch == ';' && paren == 0 && brace == 0 && bracket == 0) {
+      return i;
+    }
+    i++;
+  }
+  return source.length;
+}
+
+String? _extractDartFunctionBody(String stripped, String fnName) {
+  final masked = _maskStringLiterals(stripped, isDart: true);
+  final declPat = RegExp(
+    '(?:^|\\n)[ \\t]*(?:static[ \\t]+)?(?:[A-Za-z_][\\w<>?, ]+[ \\t]+)${RegExp.escape(fnName)}\\s*\\(',
+  );
+  final match = declPat.firstMatch(masked);
+  if (match == null) return null;
+  final openParen = match.end - 1;
+  final afterParams = _skipBalancedParens(stripped, openParen);
+  if (afterParams == null) return null;
+  var i = afterParams;
+  while (i < stripped.length && stripped.codeUnitAt(i) <= 0x20) {
+    i++;
+  }
+  if (stripped.startsWith('async', i)) {
+    i += 5;
+    while (i < stripped.length && stripped.codeUnitAt(i) <= 0x20) {
+      i++;
+    }
+  }
+  if (stripped.startsWith('=>', i)) {
+    final end = _scanDartStatementEnd(stripped, i + 2);
+    return stripped.substring(i + 2, end);
+  }
+  if (i < stripped.length && stripped[i] == '{') {
+    var depth = 0;
+    final start = i;
+    while (i < stripped.length) {
+      final span = _matchStringLiteral(stripped, i, isDart: true);
+      if (span != null) {
+        i = span.end;
+        continue;
+      }
+      if (stripped[i] == '{') {
+        depth++;
+      } else if (stripped[i] == '}') {
+        depth--;
+        if (depth == 0) {
+          return stripped.substring(start, i + 1);
+        }
+      }
+      i++;
+    }
+  }
+  return null;
+}
+
+int _arbKeyLine(String rawJson, String key) {
+  final match = RegExp('"${RegExp.escape(key)}"\\s*:').firstMatch(rawJson);
+  return match == null ? 1 : _lineAt(rawJson, match.start);
 }
 
 // ── 5. Platform security, sandbox & permission guardrails ───────────────────
@@ -1208,7 +1560,7 @@ List<RuleViolation> checkAppVersionConsistency(Directory root) {
     return violations;
   }
 
-  for (final rel in const ['README.md', 'README.zh.md']) {
+  for (final rel in const ['README.md', 'docs/README.zh.md']) {
     final file = File(p.join(root.path, rel));
     if (!file.existsSync()) continue;
     final content = file.readAsStringSync();

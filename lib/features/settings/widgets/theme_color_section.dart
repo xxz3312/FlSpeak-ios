@@ -170,45 +170,41 @@ class _ThemeColorSection extends ConsumerWidget {
         listEquals(primaryColors, defaultPrimaryColors) &&
         colorStyle == AppColorStyle.vivid;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListHeader(
-            key: const ValueKey('theme-color-header'),
-            title: l10n.settingsThemeColor,
-            trailing: isDefault
-                ? null
-                : _ResetButton(
-                    key: const ValueKey('theme-color-reset'),
-                    label: l10n.settingsReset,
-                    onPressed: () => unawaited(_handleReset(context, ref)),
-                  ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListHeader(
+          key: const ValueKey('theme-color-header'),
+          title: l10n.settingsThemeColor,
+          trailing: isDefault
+              ? null
+              : _ResetButton(
+                  key: const ValueKey('theme-color-reset'),
+                  label: l10n.settingsReset,
+                  onPressed: () => unawaited(_handleReset(context, ref)),
+                ),
+        ),
+        _ColorSwatches(
+          colors: primaryColors,
+          selected: primaryColor,
+          canDelete: primaryColors.length > 1,
+          onSelect: ref.read(preferencesProvider.notifier).setPrimaryColor,
+          onEdit: (color) => _handleEdit(context, ref, color),
+          onDelete: (color) => unawaited(_handleDelete(context, ref, color)),
+          onAdd: () => _handleAdd(context, ref),
+        ),
+        const SizedBox(height: 8),
+        generateGroup([
+          ListItem<AppColorStyle>.options(
+            key: const ValueKey('theme-color-style'),
+            title: Text(l10n.settingsColorStyle),
+            options: AppColorStyle.values,
+            value: colorStyle,
+            textBuilder: (style) => _colorStyleLabel(l10n, style),
+            onChanged: ref.read(preferencesProvider.notifier).setColorStyle,
           ),
-          const SizedBox(height: 8),
-          _ColorSwatches(
-            colors: primaryColors,
-            selected: primaryColor,
-            canDelete: primaryColors.length > 1,
-            onSelect: ref.read(preferencesProvider.notifier).setPrimaryColor,
-            onEdit: (color) => _handleEdit(context, ref, color),
-            onDelete: (color) => unawaited(_handleDelete(context, ref, color)),
-            onAdd: () => _handleAdd(context, ref),
-          ),
-          const SizedBox(height: 8),
-          generateGroup([
-            ListItem<AppColorStyle>.options(
-              key: const ValueKey('theme-color-style'),
-              title: Text(l10n.settingsColorStyle),
-              options: AppColorStyle.values,
-              value: colorStyle,
-              textBuilder: (style) => _colorStyleLabel(l10n, style),
-              onChanged: ref.read(preferencesProvider.notifier).setColorStyle,
-            ),
-          ]),
-        ],
-      ),
+        ]),
+      ],
     );
   }
 }

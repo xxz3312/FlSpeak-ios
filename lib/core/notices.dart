@@ -1,14 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// 提示的语义。错误映射为 `BannerLevel.error`，操作结果映射为 `BannerLevel.info`。
-enum NoticeTone { error, info }
+/// 提示的语义。错误映射为 `BannerLevel.error`，提醒/限额映射为 `BannerLevel.warning`，操作结果映射为 `BannerLevel.info`。
+enum NoticeTone { error, warning, info }
 
 /// 核心层使用的稳定提示码，由界面层按当前 locale 翻译成用户可见文案。
 enum NoticeCode {
   screenShareAudioEchoWarning,
   screenShareWindowAudioUnavailable,
   screenShareAudioEnded,
+  screenShareUnsupported,
 }
 
 /// 瞬时提示点击后触发的导航动作。

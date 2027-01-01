@@ -51,6 +51,10 @@ class _FakeApi extends FakeRustLibApi {
     monthlyQuotaBytes: 2 * 1024 * 1024 * 1024,
     usedBytes: 512 * 1024 * 1024,
     maxSingleBytes: 5 * 1024 * 1024,
+    dailyIpUsed: 2,
+    dailyIpLimit: 5,
+    dailyIpResetsAt:
+        DateTime.utc(2027, 1, 11, 0).millisecondsSinceEpoch ~/ 1000,
   );
   CoreError? quotaError;
   int quotaCalls = 0;
@@ -100,6 +104,10 @@ void main() {
       monthlyQuotaBytes: 2 * 1024 * 1024 * 1024,
       usedBytes: 512 * 1024 * 1024,
       maxSingleBytes: 5 * 1024 * 1024,
+      dailyIpUsed: 2,
+      dailyIpLimit: 5,
+      dailyIpResetsAt:
+          DateTime.utc(2027, 1, 11, 0).millisecondsSinceEpoch ~/ 1000,
     );
     api.quotaError = null;
     api.quotaCalls = 0;
@@ -213,7 +221,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('image-host-cloud-get-code')));
       await tester.pumpAndSettle();
-      expect(openedUrls, ['https://flspeak.dreamhax.cc/#/sponsor']);
+      expect(openedUrls, ['https://flspeak.dreamhax.cc/?lang=zh#/sponsor']);
 
       // Verify popup menu places Cloud host first.
       final tile = find.byKey(const ValueKey('image-host-mode'));
@@ -350,14 +358,22 @@ void main() {
         tester
             .widget<Text>(find.byKey(const ValueKey('image-host-cloud-resets')))
             .data,
-        contains('2027-01-10'),
+        contains(formatLocalEpochDateTime(api.quota.periodResetsAt)),
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('image-host-cloud-daily-ips')),
+            )
+            .data,
+        zh.cloudImageDailyDevices(2, 5),
       );
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.text(zh.commonCancel), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('image-host-cloud-get-code')));
       await tester.pumpAndSettle();
-      expect(openedUrls, [flspeakSponsorUrl]);
+      expect(openedUrls, [flspeakSponsorUrlForLocale(const Locale('zh'))]);
 
       // Switch to customHttpPut: only HTTP PUT section renders with bottom Save/Clear buttons.
       await selectMode(tester, ImageUploadMode.customHttpPut);
@@ -517,6 +533,10 @@ void main() {
         monthlyQuotaBytes: 2 * 1024 * 1024 * 1024,
         usedBytes: 2 * 1024 * 1024 * 1024,
         maxSingleBytes: 5 * 1024 * 1024,
+        dailyIpUsed: 0,
+        dailyIpLimit: 5,
+        dailyIpResetsAt:
+            DateTime.utc(2026, 1, 16, 0).millisecondsSinceEpoch ~/ 1000,
       );
 
       await pumpSettings(tester);
@@ -610,6 +630,10 @@ void main() {
         monthlyQuotaBytes: 2 * 1024 * 1024 * 1024,
         usedBytes: 1024,
         maxSingleBytes: 5 * 1024 * 1024,
+        dailyIpUsed: 1,
+        dailyIpLimit: 5,
+        dailyIpResetsAt:
+            DateTime.utc(2026, 5, 2, 0).millisecondsSinceEpoch ~/ 1000,
       ),
     );
     await tester.pumpAndSettle();
@@ -727,6 +751,10 @@ void main() {
     expect(find.byType(SurfaceCard), findsNWidgets(2));
     expect(find.byType(Tooltip), findsNothing);
     expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const ValueKey('image-host-cloud-get-code')));
+    await tester.pumpAndSettle();
+    expect(openedUrls, ['https://flspeak.dreamhax.cc/?lang=en#/sponsor']);
 
     await pumpSettings(
       tester,
@@ -875,6 +903,108 @@ void main() {
       } finally {
         semantics.dispose();
       }
+    },
+  );
+
+  testWidgets(
+    'exhausted quota and daily IP limit promote primary CTA and shared-code hint in status card',
+    (tester) async {
+      const cdk = 'FLS-2345-6789-ABCD-EFGH';
+      api.imageUploadSettings = const CoreImageUploadSettings(
+        mode: CoreImageUploadMode.flspeakCloud,
+        modeExplicit: true,
+        cloudCdk: cdk,
+      );
+
+      // 1. Monthly quota exhausted
+      api.quota = CloudImageQuotaView(
+        status: 'active',
+        expiresAt: DateTime.utc(2027, 1, 20, 12).millisecondsSinceEpoch ~/ 1000,
+        periodResetsAt:
+            DateTime.utc(2027, 1, 10, 12).millisecondsSinceEpoch ~/ 1000,
+        monthlyQuotaBytes: 2 * 1024 * 1024 * 1024,
+        usedBytes: 2 * 1024 * 1024 * 1024,
+        maxSingleBytes: 5 * 1024 * 1024,
+        dailyIpUsed: 3,
+        dailyIpLimit: 5,
+        dailyIpResetsAt:
+            DateTime.utc(2027, 1, 11, 0).millisecondsSinceEpoch ~/ 1000,
+      );
+
+      final zh = lookupAppLocalizations(const Locale('zh'));
+      await pumpSettings(tester);
+      await openImageUploadSubpage(tester);
+
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('image-host-cloud-status')),
+          matching: find.text(zh.cloudImageStatusQuotaExceeded),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('image-host-cloud-shared-hint')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('image-host-cloud-get-code')),
+        findsNothing,
+      );
+      final cta = find.byKey(const ValueKey('image-host-cloud-cta'));
+      expect(cta, findsOneWidget);
+      expect(
+        find.descendant(of: cta, matching: find.text(zh.cloudImageGetCode)),
+        findsOneWidget,
+      );
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+      expect(openedUrls, ['https://flspeak.dreamhax.cc/?lang=zh#/sponsor']);
+
+      // 2. Daily 5-IP cap reached (even with remaining byte quota)
+      openedUrls.clear();
+      api.quota = CloudImageQuotaView(
+        status: 'active',
+        expiresAt: DateTime.utc(2027, 1, 20, 12).millisecondsSinceEpoch ~/ 1000,
+        periodResetsAt:
+            DateTime.utc(2027, 1, 10, 12).millisecondsSinceEpoch ~/ 1000,
+        monthlyQuotaBytes: 2 * 1024 * 1024 * 1024,
+        usedBytes: 100 * 1024 * 1024,
+        maxSingleBytes: 5 * 1024 * 1024,
+        dailyIpUsed: 5,
+        dailyIpLimit: 5,
+        dailyIpResetsAt:
+            DateTime.utc(2027, 1, 11, 0).millisecondsSinceEpoch ~/ 1000,
+      );
+      final en = lookupAppLocalizations(const Locale('en'));
+      await pumpSettings(
+        tester,
+        brightness: Brightness.dark,
+        locale: const Locale('en'),
+      );
+      await openImageUploadSubpage(tester, locale: const Locale('en'));
+
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('image-host-cloud-status')),
+          matching: find.text(en.cloudImageStatusDailyIpLimit),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('image-host-cloud-daily-ips')),
+            )
+            .data,
+        en.cloudImageDailyDevices(5, 5),
+      );
+      expect(
+        find.byKey(const ValueKey('image-host-cloud-shared-hint')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('image-host-cloud-cta')));
+      await tester.pumpAndSettle();
+      expect(openedUrls, ['https://flspeak.dreamhax.cc/?lang=en#/sponsor']);
     },
   );
 }

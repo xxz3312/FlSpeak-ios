@@ -117,7 +117,11 @@ impl SessionSubscription {
                 event = self.events.recv() => {
                     let event = event?;
                     match &event {
-                        SessionEvent::State { state, connection_epoch } => {
+                        SessionEvent::State {
+                            state,
+                            connection_epoch,
+                            ..
+                        } => {
                             self.connected_epoch = matches!(state, SessionState::Connected { .. })
                                 .then_some(*connection_epoch);
                         }
@@ -154,8 +158,10 @@ mod tests {
                 state: SessionState::Connected {
                     client_id: 1,
                     channel_id: 5,
+                    screen_share_supported: false,
                 },
                 connection_epoch: 1,
+                connected_identity_id: None,
             })
             .unwrap();
         for index in 0..10_000 {
@@ -209,6 +215,7 @@ mod tests {
             .send(SessionEvent::State {
                 state: SessionState::Disconnected,
                 connection_epoch: 2,
+                connected_identity_id: None,
             })
             .unwrap();
         publisher.set_epoch(Some(3));
@@ -217,8 +224,10 @@ mod tests {
                 state: SessionState::Connected {
                     client_id: 2,
                     channel_id: 9,
+                    screen_share_supported: false,
                 },
                 connection_epoch: 3,
+                connected_identity_id: None,
             })
             .unwrap();
         publisher.publish(LevelReading {
@@ -284,8 +293,10 @@ mod tests {
                 state: SessionState::Connected {
                     client_id: 1,
                     channel_id: 5,
+                    screen_share_supported: false,
                 },
                 connection_epoch: 1,
+                connected_identity_id: None,
             })
             .unwrap();
         assert!(matches!(
@@ -306,8 +317,10 @@ mod tests {
                 state: SessionState::Connected {
                     client_id: 1,
                     channel_id: 5,
+                    screen_share_supported: false,
                 },
                 connection_epoch: 2,
+                connected_identity_id: None,
             })
             .unwrap();
         assert!(matches!(

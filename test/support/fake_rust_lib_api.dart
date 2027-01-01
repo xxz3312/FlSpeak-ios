@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flspeak_ffi/flspeak_ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -102,6 +103,11 @@ class FakeRustLibApi extends Fake implements RustLibApi {
       maxCommandLineBytes;
 
   @override
+  Future<Uint8List?> crateApiSessionLoadCachedImage({
+    required String url,
+  }) async => null;
+
+  @override
   Stream<CoreImageTransferEvent> crateApiSessionFetchImageStream({
     required String url,
     required bool allowUntrustedNetwork,
@@ -126,7 +132,7 @@ class FakeRustLibApi extends Fake implements RustLibApi {
   }) async* {
     try {
       final url = await crateApiSessionUploadCloudImage(cdk: cdk, bytes: bytes);
-      yield CoreImageTransferEvent.uploaded(url: url);
+      yield CoreImageTransferEvent.uploaded(url: url, cloudQuota: null);
     } on CoreError catch (error) {
       yield CoreImageTransferEvent.failed(error: error);
     }
@@ -146,7 +152,7 @@ class FakeRustLibApi extends Fake implements RustLibApi {
         token: token,
         bytes: bytes,
       );
-      yield CoreImageTransferEvent.uploaded(url: url);
+      yield CoreImageTransferEvent.uploaded(url: url, cloudQuota: null);
     } on CoreError catch (error) {
       yield CoreImageTransferEvent.failed(error: error);
     }
@@ -167,7 +173,7 @@ class FakeRustLibApi extends Fake implements RustLibApi {
         bytes: bytes,
         password: password,
       );
-      yield CoreImageTransferEvent.uploaded(url: url);
+      yield CoreImageTransferEvent.uploaded(url: url, cloudQuota: null);
     } on CoreError catch (error) {
       yield CoreImageTransferEvent.failed(error: error);
     }

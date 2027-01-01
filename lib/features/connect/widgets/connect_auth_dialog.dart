@@ -35,7 +35,7 @@ final class _SkipDefaultChannel extends _ConnectPromptResult {
 /// 统一的建连认证协调器：处理服务器密码（`1028`）与默认频道密码（`781`）的连续弹窗。
 ///
 /// 连续触发 `1028` → `781` 时保留上一步输入的 `serverPassword` 与 `saveServerPassword`，
-/// 避免二次重试退回 `1028`；未保存书签或凭据库锁定时隐藏「保存密码」勾选框。
+/// 避免二次重试退回 `1028`；未保存书签或凭据库锁定时隐藏「保存密码」开关。
 Future<bool> connectWithAuthPrompts({
   required BuildContext context,
   required WidgetRef ref,
@@ -174,6 +174,9 @@ class _ConnectPasswordFormState extends State<_ConnectPasswordForm> {
       fontSize: 13,
       fontWeight: FontWeight.w500,
     );
+    final saveLabel = isServer
+        ? l10n.serverPasswordSaveOption
+        : l10n.serverDefaultChannelPasswordSaveOption;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -208,27 +211,21 @@ class _ConnectPasswordFormState extends State<_ConnectPasswordForm> {
         ),
         if (widget.canSave) ...[
           const SizedBox(height: 12),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _save = !_save),
-            child: Row(
-              children: [
-                Checkbox(
-                  key: const ValueKey('connect-auth-save-checkbox'),
-                  value: _save,
-                  onChanged: (value) => setState(() => _save = value ?? false),
+          Row(
+            children: [
+              Expanded(
+                child: ExcludeSemantics(
+                  child: Text(saveLabel, style: context.texts.bodyMedium),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    isServer
-                        ? l10n.serverPasswordSaveOption
-                        : l10n.serverDefaultChannelPasswordSaveOption,
-                    style: context.texts.bodyMedium,
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 12),
+              Switch(
+                key: const ValueKey('connect-auth-save-switch'),
+                semanticLabel: saveLabel,
+                value: _save,
+                onChanged: (value) => setState(() => _save = value),
+              ),
+            ],
           ),
         ],
         const SizedBox(height: 16),

@@ -51,11 +51,9 @@ class ThemeSettingsView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return const Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return const SectionColumn(
       children: [
         ThemeLivePreview(),
-        SizedBox(height: 20),
         _ThemeModeSection(),
         _PureBlackSection(),
         _ThemeColorSection(),
@@ -278,30 +276,26 @@ class _FontFamilySection extends ConsumerWidget {
       onPressed: onTap,
       child: preview,
     );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListHeader(
-            key: const ValueKey('settings-font-family-header'),
-            title: l10n.settingsFontFamily,
-          ),
-          const SizedBox(height: 8),
-          context.isCompact
-              ? OpenContainer<void>(
-                  closedShape: AppShape.all(AppCorner.listGroup),
-                  closedBuilder: (_, open) => card(open),
-                  openBuilder: (_, _) => const FontFamilyView(),
-                )
-              : card(
-                  () => showSheet<void>(
-                    context: context,
-                    builder: (_) => const FontFamilyView(),
-                  ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListHeader(
+          key: const ValueKey('settings-font-family-header'),
+          title: l10n.settingsFontFamily,
+        ),
+        context.isCompact
+            ? OpenContainer<void>(
+                closedShape: AppShape.all(AppCorner.listGroup),
+                closedBuilder: (_, open) => card(open),
+                openBuilder: (_, _) => const FontFamilyView(),
+              )
+            : card(
+                () => showSheet<void>(
+                  context: context,
+                  builder: (_) => const FontFamilyView(),
                 ),
-        ],
-      ),
+              ),
+      ],
     );
   }
 }
@@ -347,144 +341,135 @@ class _TextScaleSectionState extends ConsumerState<_TextScaleSection> {
     final divisions = ((maxTextScale - minTextScale) / _TextScaleSection._step)
         .round();
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListHeader(
-            key: const ValueKey('settings-text-scale-header'),
-            title: l10n.settingsTextScale,
-            trailing: enabled && scaleValue != 1.0
-                ? _ResetButton(
-                    key: const ValueKey('settings-text-scale-reset'),
-                    label: l10n.settingsReset,
-                    onPressed: () => _update(scale: 1.0),
-                  )
-                : null,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListHeader(
+          key: const ValueKey('settings-text-scale-header'),
+          title: l10n.settingsTextScale,
+          trailing: enabled && scaleValue != 1.0
+              ? _ResetButton(
+                  key: const ValueKey('settings-text-scale-reset'),
+                  label: l10n.settingsReset,
+                  onPressed: () => _update(scale: 1.0),
+                )
+              : null,
+        ),
+        SegmentedControl<bool>(
+          key: const ValueKey('settings-text-scale-mode'),
+          segments: [
+            (false, l10n.settingsTextScaleSystem),
+            (true, l10n.settingsTextScaleCustom),
+          ],
+          value: enabled,
+          onChanged: (value) => _update(enabled: value),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          decoration: ShapeDecoration(
+            color: context.raisedSurfaceColor,
+            shape: AppShape.all(AppCorner.listGroup),
           ),
-          const SizedBox(height: 8),
-          SegmentedControl<bool>(
-            key: const ValueKey('settings-text-scale-mode'),
-            segments: [
-              (false, l10n.settingsTextScaleSystem),
-              (true, l10n.settingsTextScaleCustom),
-            ],
-            value: enabled,
-            onChanged: (value) => _update(enabled: value),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            decoration: ShapeDecoration(
-              color: context.raisedSurfaceColor,
-              shape: AppShape.all(AppCorner.listGroup),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 12,
+                children: [
+                  Expanded(
+                    child: AnimatedSize(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topLeft,
+                      child: MediaQuery(
+                        data: MediaQuery.of(context)
+                            .copyWith(textScaler: TextScaler.linear(scale)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 4,
+                          children: [
+                            Text('Aa', style: AppTextStyle.title3.of(context)),
+                            Text(
+                              l10n.settingsTextScalePreview,
+                              style: AppTextStyle.subheadline
+                                  .of(context)
+                                  .copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: surfaceColorFor(level.next, context.prismScheme),
+                      shape: AppShape.full,
+                    ),
+                    child: Text(
+                      percent,
+                      style: AppTextStyle.subheadline
+                          .of(context, emphasized: true)
+                          .copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              MediaQuery.withNoTextScaling(
+                child: Row(
                   spacing: 12,
                   children: [
+                    ExcludeSemantics(
+                      child: Text(
+                        'A',
+                        style: AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ),
                     Expanded(
-                      child: AnimatedSize(
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeOutCubic,
-                        alignment: Alignment.topLeft,
-                        child: MediaQuery(
-                          data: MediaQuery.of(context)
-                              .copyWith(textScaler: TextScaler.linear(scale)),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: 4,
-                            children: [
-                              Text(
-                                'Aa',
-                                style: AppTextStyle.title3.of(context),
-                              ),
-                              Text(
-                                l10n.settingsTextScalePreview,
-                                style: AppTextStyle.subheadline
-                                    .of(context)
-                                    .copyWith(color: scheme.onSurfaceVariant),
-                              ),
-                            ],
+                      child: MergeSemantics(
+                        child: Semantics(
+                          label: l10n.settingsTextScale,
+                          child: Slider(
+                            key: const ValueKey('settings-text-scale-slider'),
+                            min: minTextScale,
+                            max: maxTextScale,
+                            divisions: divisions,
+                            value: scale,
+                            label: percent,
+                            onChanged: enabled
+                                ? (value) => setState(() => _draft = value)
+                                : null,
+                            onChangeEnd: (value) => _update(scale: value),
                           ),
                         ),
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: ShapeDecoration(
-                        color: surfaceColorFor(level.next, context.prismScheme),
-                        shape: AppShape.full,
-                      ),
+                    ExcludeSemantics(
                       child: Text(
-                        percent,
-                        style: AppTextStyle.subheadline
-                            .of(context, emphasized: true)
-                            .copyWith(
-                              color: scheme.onSurfaceVariant,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
+                        'A',
+                        style: AppTextStyle.title2
+                            .of(context)
+                            .copyWith(color: scheme.onSurfaceVariant),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                MediaQuery.withNoTextScaling(
-                  child: Row(
-                    spacing: 12,
-                    children: [
-                      ExcludeSemantics(
-                        child: Text(
-                          'A',
-                          style: AppTextStyle.footnote
-                              .of(context)
-                              .copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ),
-                      Expanded(
-                        child: MergeSemantics(
-                          child: Semantics(
-                            label: l10n.settingsTextScale,
-                            child: Slider(
-                              key: const ValueKey('settings-text-scale-slider'),
-                              min: minTextScale,
-                              max: maxTextScale,
-                              divisions: divisions,
-                              value: scale,
-                              label: percent,
-                              onChanged: enabled
-                                  ? (value) => setState(() => _draft = value)
-                                  : null,
-                              onChangeEnd: (value) => _update(scale: value),
-                            ),
-                          ),
-                        ),
-                      ),
-                      ExcludeSemantics(
-                        child: Text(
-                          'A',
-                          style: AppTextStyle.title2
-                              .of(context)
-                              .copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

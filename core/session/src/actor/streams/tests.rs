@@ -22,12 +22,15 @@ async fn run_local<F: Future>(fut: F) -> F::Output {
 }
 
 fn make_client() -> Arc<Client> {
-    Arc::new(Client::new(
-        tsclient_rs::generateIdentity(0),
-        "127.0.0.1:9987".into(),
-        "Self".into(),
-        ClientOptions::default(),
-    ))
+    Arc::new(
+        Client::new(
+            tsclient_rs::generate_identity_sync(0).unwrap(),
+            "127.0.0.1:9987".into(),
+            "Self".into(),
+            ClientOptions::default(),
+        )
+        .unwrap(),
+    )
 }
 
 fn stream_info(id: &str, client_id: i32, name: &str) -> StreamInfo {
@@ -60,6 +63,7 @@ struct FakeStreamViewShared {
     answers: Mutex<Vec<String>>,
     candidates: Mutex<Vec<IceCandidate>>,
     leave_calls: AtomicUsize,
+    leave_error: Mutex<Option<StreamError>>,
 }
 
 #[derive(Clone)]
@@ -83,6 +87,10 @@ impl FakeStreamViewControl {
 
     fn leave_calls(&self) -> usize {
         self.shared.leave_calls.load(Ordering::Acquire)
+    }
+
+    fn set_leave_error(&self, error: Option<StreamError>) {
+        *self.shared.leave_error.lock().unwrap() = error;
     }
 }
 
@@ -150,6 +158,9 @@ impl WatchedStreamBackend for FakeWatchedStream {
         Box::pin(async move {
             shared.leave_calls.fetch_add(1, Ordering::AcqRel);
             shared.closed.store(true, Ordering::Release);
+            if let Some(err) = shared.leave_error.lock().unwrap().clone() {
+                return Err(err);
+            }
             Ok(())
         })
     }
@@ -166,6 +177,7 @@ fn fake_watched_stream(
         answers: Mutex::new(Vec::new()),
         candidates: Mutex::new(Vec::new()),
         leave_calls: AtomicUsize::new(0),
+        leave_error: Mutex::new(None),
     });
     let backend = FakeWatchedStream {
         stream_id: id.to_string(),
@@ -184,7 +196,6 @@ struct FakeViewerPeerShared {
     closed: AtomicBool,
     candidates: Mutex<Vec<IceCandidate>>,
     send_error: Mutex<Option<StreamError>>,
-    kicks: Mutex<Vec<u16>>,
 }
 
 #[derive(Clone)]
@@ -208,10 +219,6 @@ impl FakeViewerPeerControl {
 
     fn set_send_error(&self, error: Option<StreamError>) {
         *self.shared.send_error.lock().unwrap() = error;
-    }
-
-    fn kicks(&self) -> Vec<u16> {
-        self.shared.kicks.lock().unwrap().clone()
     }
 }
 
@@ -262,18 +269,6 @@ impl ViewerPeerBackend for FakeViewerPeerBackend {
             Ok(())
         })
     }
-
-    fn kick<'a>(
-        &'a self,
-        reason: u16,
-    ) -> Pin<Box<dyn Future<Output = Result<(), StreamError>> + 'a>> {
-        let shared = Arc::clone(&self.shared);
-        Box::pin(async move {
-            shared.kicks.lock().unwrap().push(reason);
-            shared.closed.store(true, Ordering::Release);
-            Ok(())
-        })
-    }
 }
 
 fn fake_viewer_peer(stream_id: &str) -> (ViewerPeerHandle, FakeViewerPeerControl) {
@@ -282,7 +277,6 @@ fn fake_viewer_peer(stream_id: &str) -> (ViewerPeerHandle, FakeViewerPeerControl
         closed: AtomicBool::new(false),
         candidates: Mutex::new(Vec::new()),
         send_error: Mutex::new(None),
-        kicks: Mutex::new(Vec::new()),
     });
     let backend = FakeViewerPeerBackend {
         stream_id: stream_id.to_string(),
@@ -412,6 +406,7 @@ fn fake_join_request(
 
 struct FakePublishedShared {
     stop_reasons: Mutex<Vec<u32>>,
+    stop_error: Mutex<Option<StreamError>>,
 }
 
 #[derive(Clone)]
@@ -428,6 +423,10 @@ impl FakePublishedControl {
 
     fn stop_reasons(&self) -> Vec<u32> {
         self.shared.stop_reasons.lock().unwrap().clone()
+    }
+
+    fn set_stop_error(&self, error: Option<StreamError>) {
+        *self.shared.stop_error.lock().unwrap() = error;
     }
 }
 
@@ -458,6 +457,9 @@ impl PublishedStreamBackend for FakePublishedBackend {
     ) -> Pin<Box<dyn Future<Output = Result<(), StreamError>> + 'a>> {
         Box::pin(async move {
             self.shared.stop_reasons.lock().unwrap().push(reason);
+            if let Some(err) = self.shared.stop_error.lock().unwrap().clone() {
+                return Err(err);
+            }
             Ok(())
         })
     }
@@ -467,6 +469,7 @@ fn fake_published_stream(id: &str) -> (PublishedStreamHandle, FakePublishedContr
     let (tx, rx) = mpsc::unbounded_channel();
     let shared = Arc::new(FakePublishedShared {
         stop_reasons: Mutex::new(Vec::new()),
+        stop_error: Mutex::new(None),
     });
     let backend = FakePublishedBackend {
         id: id.to_string(),
@@ -496,7 +499,6 @@ struct FakeStreamsState {
     supported: bool,
     infos: std::collections::BTreeMap<String, StreamInfo>,
     bus_tx: Option<mpsc::UnboundedSender<StreamsEvent>>,
-    refreshed: Vec<u16>,
     watch_calls: Vec<String>,
     watch_hook: Option<WatchHook>,
     publish_pending: bool,
@@ -518,7 +520,6 @@ impl FakeStreams {
                 supported: true,
                 infos: std::collections::BTreeMap::new(),
                 bus_tx: None,
-                refreshed: Vec::new(),
                 watch_calls: Vec::new(),
                 watch_hook: None,
                 publish_pending: false,
@@ -569,8 +570,8 @@ impl FakeStreams {
         self.emit_stream_event(StreamsEvent::Started(info));
     }
 
-    fn refreshed(&self) -> Vec<u16> {
-        self.state.lock().unwrap().refreshed.clone()
+    fn watch_calls(&self) -> Vec<String> {
+        self.state.lock().unwrap().watch_calls.clone()
     }
 
     fn publish_options(&self) -> Vec<PublishOptions> {
@@ -609,10 +610,6 @@ impl StreamSessionBackend for FakeStreams {
         self.state.lock().unwrap().infos.get(id).cloned()
     }
 
-    fn refresh_client(&self, client_id: u16) {
-        self.state.lock().unwrap().refreshed.push(client_id);
-    }
-
     fn subscribe(&self) -> Box<dyn StreamEventSource<StreamsEvent>> {
         let (tx, rx) = mpsc::unbounded_channel();
         self.state.lock().unwrap().bus_tx = Some(tx);
@@ -645,7 +642,7 @@ impl StreamSessionBackend for FakeStreams {
                 } else {
                     std::future::pending::<()>().await;
                 }
-                Err(StreamError::Aborted)
+                Err(StreamError::Aborted(None))
             })
         } else {
             unreachable!()
@@ -669,7 +666,7 @@ impl StreamSessionBackend for FakeStreams {
                 } else {
                     std::future::pending::<()>().await;
                 }
-                Err(StreamError::Aborted)
+                Err(StreamError::Aborted(None))
             })
         }
     }
@@ -682,7 +679,6 @@ impl StreamSessionBackend for FakeStreams {
 fn actor_with_streams(streams: &FakeStreams) -> Actor {
     let mut actor = audio_actor();
     let client = make_client();
-    client.mark_connected();
     actor.client = Some(Arc::clone(&client));
     actor.self_client_id = Some(1);
     actor.self_channel_id = 5;
@@ -1022,10 +1018,10 @@ async fn switching_channel_after_subscribe_all_failure_handles_enter_and_stream_
         actor
             .handle_signal(SessionSignal::ClientJoined {
                 epoch,
-                client: ClientView::from(ClientInfo {
+                client: Box::new(ClientView::from(ClientInfo {
                     is_streaming: Some(true),
                     ..client_info(9, 8, "Peer9")
-                }),
+                })),
                 avatar_hash: None,
             })
             .await;
@@ -1050,10 +1046,10 @@ async fn switching_channel_after_subscribe_all_failure_handles_enter_and_stream_
         actor
             .handle_signal(SessionSignal::ClientJoined {
                 epoch,
-                client: ClientView::from(ClientInfo {
+                client: Box::new(ClientView::from(ClientInfo {
                     is_streaming: Some(true),
                     ..client_info(10, 8, "Peer10")
-                }),
+                })),
                 avatar_hash: None,
             })
             .await;
@@ -1082,7 +1078,7 @@ async fn peer_move_leave_unsupported_and_reset_cleanup() {
         let err = join_stream_command(&mut actor, "missing", 2)
             .await
             .expect_err("unsupported server should reject join_stream");
-        assert!(matches!(err, SessionError::Stream(_)));
+        assert!(matches!(err, SessionError::ScreenShareUnsupported));
 
         streams.set_supported(true);
         actor.handle_view_snapshot(
@@ -1171,7 +1167,7 @@ async fn peer_move_leave_unsupported_and_reset_cleanup() {
                 if let Some(abort) = options.abort {
                     abort.wait_for_abort().await;
                 }
-                Err(StreamError::Aborted)
+                Err(StreamError::Aborted(None))
             })
         }));
         join_stream_command(&mut actor, "s1", 2)
@@ -1185,7 +1181,7 @@ async fn peer_move_leave_unsupported_and_reset_cleanup() {
                 epoch,
                 message: "gone".into(),
                 removed: None,
-                banned_connect: false,
+                banned_connect: None,
                 should_retry: false,
             })
             .await;
@@ -1216,7 +1212,7 @@ async fn peer_move_leave_unsupported_and_reset_cleanup() {
                 epoch,
                 message: "gone".into(),
                 removed: None,
-                banned_connect: false,
+                banned_connect: None,
                 should_retry: false,
             })
             .await;
@@ -1294,7 +1290,7 @@ async fn joining_cancel_awaits_graceful_cleanup_and_allows_immediate_rewatch() {
                         second_abort_observed.store(true, Ordering::Release);
                     }
                     guard.1 = true;
-                    Err(StreamError::Aborted)
+                    Err(StreamError::Aborted(None))
                 })
             }
         }));
@@ -1393,7 +1389,6 @@ async fn peer_moved_and_client_updated_refresh_missing_streams() {
             })
             .await;
 
-        assert_eq!(streams.refreshed(), vec![2]);
         let updates = drain_stream_events(&mut events);
         let last = updates.last().expect("stream projection update").0.clone();
         assert_eq!(last.len(), 1);
@@ -1408,17 +1403,12 @@ async fn peer_moved_and_client_updated_refresh_missing_streams() {
                         input_muted: tsclient_rs::Patch::Set(true),
                         ..Default::default()
                     },
-                    current: Some(ClientInfo {
-                        input_muted: Some(true),
-                        ..client_info(2, 9, "Peer2")
-                    }),
                     invoker_id: 0,
                     invoker_name: String::new(),
                     invoker_uid: String::new(),
                 }),
             })
             .await;
-        assert_eq!(streams.refreshed(), vec![2]);
 
         actor
             .handle_signal(SessionSignal::ClientMoved {
@@ -1474,13 +1464,15 @@ async fn stream_commands_do_not_block_actor_and_reject_stale_epochs() {
 
         let (cmd_tx, cmd_rx) = oneshot::channel();
         actor
-            .handle_signal(SessionSignal::StreamCommandFinished {
+            .handle_signal(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                op: "send_stream_answer",
+                stream_id: "s1".into(),
                 epoch,
                 stream_epoch: 0,
                 require_matching_epoch: true,
                 outcome: Ok(()),
                 reply: cmd_tx,
-            })
+            }))
             .await;
         assert!(cmd_rx.await.expect("cmd reply").is_err());
 
@@ -1503,13 +1495,15 @@ async fn stream_commands_do_not_block_actor_and_reject_stale_epochs() {
 
         let (fin_tx, fin_rx) = oneshot::channel();
         actor
-            .handle_signal(SessionSignal::StreamCommandFinished {
+            .handle_signal(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                op: "leave_stream",
+                stream_id: "s1".into(),
                 epoch,
                 stream_epoch: 0,
                 require_matching_epoch: false,
                 outcome: Ok(()),
                 reply: fin_tx,
-            })
+            }))
             .await;
         assert!(fin_rx.await.expect("leave finish reply").is_ok());
 
@@ -1531,7 +1525,7 @@ async fn client_joined_preserves_is_streaming() {
         actor
             .handle_signal(SessionSignal::ClientJoined {
                 epoch: actor.connection_epoch,
-                client: joined,
+                client: Box::new(joined),
                 avatar_hash: None,
             })
             .await;
@@ -1926,7 +1920,6 @@ async fn kick_stream_viewer_and_pending_request_closure_emit_events() {
             .await;
         pump_actor_signals(&mut actor).await;
         assert!(kick_rx.await.expect("kick reply").is_ok());
-        assert_eq!(peer.kicks(), vec![1]);
         assert!(peer.closed());
         let kicked_events = drain_all_events(&mut events);
         assert!(kicked_events.iter().any(|ev| matches!(
@@ -2248,4 +2241,382 @@ async fn screen_share_sound_cues_cover_self_peer_start_join_stop_and_suppress_du
         assert_eq!(actor.played_cues, vec![(SoundCueKind::StreamStart, true)]);
     })
     .await;
+}
+
+#[tokio::test]
+async fn unsupported_server_rejects_start_and_join_synchronously_without_invoking_backend() {
+    run_local(async {
+        let streams = FakeStreams::new();
+        streams.set_supported(false);
+        let mut actor = actor_with_streams(&streams);
+        actor.handle_view_snapshot(
+            Vec::new(),
+            vec![
+                client_info(1, 5, "Self"),
+                ClientInfo {
+                    is_streaming: Some(true),
+                    ..client_info(2, 5, "Streamer")
+                },
+            ],
+        );
+        streams.emit_started(stream_info("s1", 2, "Screen"));
+        pump_actor_signals(&mut actor).await;
+
+        let (share_tx, mut share_rx) = oneshot::channel();
+        actor
+            .handle(SessionCommand::StartScreenShare {
+                name: "Screen".into(),
+                audio: true,
+                bitrate: 2_500_000,
+                viewer_limit: 0,
+                reply: share_tx,
+            })
+            .await;
+        // Must fail synchronously before yielding or spawning publish.
+        let share_err = share_rx
+            .try_recv()
+            .expect("start_screen_share must reply synchronously when unsupported")
+            .expect_err("expected ScreenShareUnsupported");
+        assert!(matches!(share_err, SessionError::ScreenShareUnsupported));
+        assert!(streams.publish_options().is_empty());
+        assert!(!actor.streams.has_active_publish());
+
+        let join_existing_err = join_stream_command(&mut actor, "s1", 2)
+            .await
+            .expect_err("join_stream must reject even when stream info exists");
+        assert!(matches!(
+            join_existing_err,
+            SessionError::ScreenShareUnsupported
+        ));
+
+        let join_missing_err = join_stream_command(&mut actor, "missing", 2)
+            .await
+            .expect_err("join_stream must reject missing stream as unsupported first");
+        assert!(matches!(
+            join_missing_err,
+            SessionError::ScreenShareUnsupported
+        ));
+        assert!(streams.watch_calls().is_empty());
+    })
+    .await;
+}
+
+#[test]
+fn connected_state_preserves_screen_share_supported_across_channel_moves() {
+    let mut actor = audio_actor();
+    actor.self_client_id = Some(1);
+    actor.self_channel_id = 5;
+    actor.set_state(SessionState::Connected {
+        client_id: 1,
+        channel_id: 5,
+        screen_share_supported: true,
+    });
+
+    actor.apply_self_channel(9, None, None);
+    assert_eq!(
+        actor.state,
+        SessionState::Connected {
+            client_id: 1,
+            channel_id: 9,
+            screen_share_supported: true,
+        }
+    );
+
+    actor.set_state(SessionState::Connected {
+        client_id: 1,
+        channel_id: 9,
+        screen_share_supported: false,
+    });
+    actor.apply_self_channel(12, None, None);
+    assert_eq!(
+        actor.state,
+        SessionState::Connected {
+            client_id: 1,
+            channel_id: 12,
+            screen_share_supported: false,
+        }
+    );
+
+    let legacy_json = r#"{"Connected":{"client_id":7,"channel_id":3}}"#;
+    let decoded: SessionState = serde_json::from_str(legacy_json).unwrap();
+    assert_eq!(
+        decoded,
+        SessionState::Connected {
+            client_id: 7,
+            channel_id: 3,
+            screen_share_supported: false,
+        }
+    );
+}
+
+#[tokio::test]
+async fn stream_error_code_and_tracing_events_cover_unsupported_bus_and_commands() {
+    use std::collections::BTreeMap;
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::layer::{Context, SubscriberExt};
+
+    assert_eq!(
+        stream_error_code(&SessionError::ScreenShareUnsupported),
+        "screen_share_unsupported"
+    );
+    assert_eq!(
+        stream_error_code(&SessionError::NotConnected),
+        "not_connected"
+    );
+    assert_eq!(
+        stream_error_code(&SessionError::NotInChannel),
+        "not_in_channel"
+    );
+    assert_eq!(stream_error_code(&SessionError::Timeout), "timeout");
+    assert_eq!(
+        stream_error_code(&SessionError::Stream("boom".into())),
+        "stream_error"
+    );
+    assert_eq!(
+        stream_error_code(&SessionError::Protocol("err".into())),
+        "protocol_error"
+    );
+
+    #[derive(Default)]
+    struct FieldCollector(BTreeMap<String, String>);
+
+    impl Visit for FieldCollector {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+    }
+
+    struct CapturedEvent {
+        level: tracing::Level,
+        fields: BTreeMap<String, String>,
+    }
+
+    struct SessionCaptureLayer {
+        events: Arc<Mutex<Vec<CapturedEvent>>>,
+    }
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SessionCaptureLayer {
+        fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+            if event.metadata().target() != "session" {
+                return;
+            }
+            let mut collector = FieldCollector::default();
+            event.record(&mut collector);
+            self.events.lock().unwrap().push(CapturedEvent {
+                level: *event.metadata().level(),
+                fields: collector.0,
+            });
+        }
+    }
+
+    run_local(async {
+        let streams = FakeStreams::new();
+        streams.set_supported(false);
+        let mut actor = actor_with_streams(&streams);
+
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(SessionCaptureLayer {
+            events: Arc::clone(&captured),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            let (tx, mut rx) = oneshot::channel();
+            actor.start_screen_share("Screen".into(), true, 2_500_000, 0, tx);
+            assert!(matches!(
+                rx.try_recv().unwrap(),
+                Err(SessionError::ScreenShareUnsupported)
+            ));
+
+            assert!(matches!(
+                actor.join_stream("s1".into(), 2),
+                Err(SessionError::ScreenShareUnsupported)
+            ));
+
+            for _ in 0..2 {
+                actor.handle_streams_bus_event(StreamsEvent::Error(StreamError::Unsupported(
+                    StreamsUnsupportedError {
+                        family: tsclient_rs::ServerFamily::Ts3,
+                        version: "3.13.7".into(),
+                        extensions: Vec::new(),
+                    },
+                )));
+            }
+            actor.handle_streams_bus_event(StreamsEvent::Error(StreamError::NotConnected));
+            actor.handle_streams_bus_event(StreamsEvent::Warning(
+                tsclient_rs::stream::StreamWarning {
+                    code: tsclient_rs::stream::StreamWarningCode::OfferWithoutAudio,
+                    stream_id: "s-warn".into(),
+                    client_id: 2,
+                    message: "offer has no audio".into(),
+                },
+            ));
+
+            let (cmd_tx, mut cmd_rx) = oneshot::channel();
+            actor.handle_stream_command_finished(StreamCommandFinish {
+                op: "send_stream_answer",
+                stream_id: "s-cmd".into(),
+                epoch: actor.connection_epoch,
+                stream_epoch: actor.streams.stream_epoch(),
+                require_matching_epoch: true,
+                outcome: Err(StreamError::NotConnected),
+                reply: cmd_tx,
+            });
+            assert!(matches!(
+                cmd_rx.try_recv().unwrap(),
+                Err(SessionError::NotConnected)
+            ));
+        });
+
+        let events = captured.lock().unwrap();
+        assert!(events.iter().any(|ev| {
+            ev.level == tracing::Level::WARN
+                && ev.fields.get("op").map(String::as_str) == Some("start_screen_share")
+                && ev.fields.get("code").map(String::as_str) == Some("screen_share_unsupported")
+        }));
+        assert!(events.iter().any(|ev| {
+            ev.level == tracing::Level::WARN
+                && ev.fields.get("op").map(String::as_str) == Some("join_stream")
+                && ev.fields.get("code").map(String::as_str) == Some("screen_share_unsupported")
+        }));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|ev| {
+                    ev.level == tracing::Level::INFO
+                        && ev.fields.get("code").map(String::as_str)
+                            == Some("screen_share_unsupported")
+                        && ev.fields.get("server_version").map(String::as_str) == Some("3.13.7")
+                })
+                .count(),
+            1
+        );
+        assert!(events.iter().any(|ev| {
+            ev.level == tracing::Level::WARN
+                && ev.fields.get("code").map(String::as_str) == Some("stream_bus_error")
+        }));
+        assert!(events.iter().any(|ev| {
+            ev.level == tracing::Level::WARN
+                && ev.fields.get("code").map(String::as_str) == Some("stream_bus_warning")
+                && ev.fields.get("stream_id").map(String::as_str) == Some("s-warn")
+        }));
+        assert!(events.iter().any(|ev| {
+            ev.level == tracing::Level::WARN
+                && ev.fields.get("op").map(String::as_str) == Some("send_stream_answer")
+                && ev.fields.get("stream_id").map(String::as_str) == Some("s-cmd")
+                && ev.fields.get("code").map(String::as_str) == Some("not_connected")
+        }));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn best_effort_leave_and_stop_emit_tracing_warn_on_non_disconnect_errors() {
+    use std::collections::BTreeMap;
+    use tracing::field::{Field, Visit};
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::{Context, SubscriberExt};
+
+    #[derive(Default)]
+    struct FieldCollector(BTreeMap<String, String>);
+
+    impl Visit for FieldCollector {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+    }
+
+    struct CapturedEvent {
+        target: &'static str,
+        level: tracing::Level,
+        fields: BTreeMap<String, String>,
+    }
+
+    struct CaptureLayer {
+        events: Arc<Mutex<Vec<CapturedEvent>>>,
+    }
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLayer {
+        fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+            let mut collector = FieldCollector::default();
+            event.record(&mut collector);
+            self.events.lock().unwrap().push(CapturedEvent {
+                target: event.metadata().target(),
+                level: *event.metadata().level(),
+                fields: collector.0,
+            });
+        }
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(CaptureLayer {
+        events: Arc::clone(&captured),
+    });
+
+    run_local(async {
+        let (events_tx, _events_rx) = broadcast::channel(16);
+
+        let (leave_view, leave_ctrl) = fake_watched_stream("leave-err", 2, "v=0");
+        leave_ctrl.set_leave_error(Some(StreamError::Client(
+            tsclient_rs::Error::CommandTimeout {
+                command: "leavestream".into(),
+            },
+        )));
+        let mut closed_rx = spawn_best_effort_leave_notifying(leave_view, events_tx.clone());
+        let _ = closed_rx.wait_for(|&closed| closed).await;
+
+        let (leave_disconnected, leave_disc_ctrl) = fake_watched_stream("leave-disc", 2, "v=0");
+        leave_disc_ctrl.set_leave_error(Some(StreamError::NotConnected));
+        let mut disc_rx = spawn_best_effort_leave_notifying(leave_disconnected, events_tx.clone());
+        let _ = disc_rx.wait_for(|&closed| closed).await;
+
+        let (stop_stream, stop_ctrl) = fake_published_stream("stop-err");
+        stop_ctrl.set_stop_error(Some(StreamError::Client(
+            tsclient_rs::Error::CommandTimeout {
+                command: "stopstream".into(),
+            },
+        )));
+        spawn_best_effort_stop(stop_stream, events_tx.clone());
+
+        let (stop_disconnected, stop_disc_ctrl) = fake_published_stream("stop-disc");
+        stop_disc_ctrl.set_stop_error(Some(StreamError::NotConnected));
+        spawn_best_effort_stop(stop_disconnected, events_tx);
+
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .with_subscriber(subscriber)
+    .await;
+
+    let events = captured.lock().unwrap();
+    let session_warns: Vec<&CapturedEvent> = events
+        .iter()
+        .filter(|ev| ev.target == "session" && ev.level == tracing::Level::WARN)
+        .collect();
+    assert!(session_warns.iter().any(|ev| {
+        ev.fields.get("op").map(String::as_str) == Some("leave_stream")
+            && ev.fields.get("stream_id").map(String::as_str) == Some("leave-err")
+            && ev.fields.get("error").is_some_and(|s| !s.is_empty())
+    }));
+    assert!(session_warns.iter().any(|ev| {
+        ev.fields.get("op").map(String::as_str) == Some("stop_screen_share")
+            && ev.fields.get("stream_id").map(String::as_str) == Some("stop-err")
+            && ev.fields.get("error").is_some_and(|s| !s.is_empty())
+    }));
+    assert!(!session_warns.iter().any(|ev| {
+        matches!(
+            ev.fields.get("stream_id").map(String::as_str),
+            Some("leave-disc" | "stop-disc")
+        )
+    }));
 }

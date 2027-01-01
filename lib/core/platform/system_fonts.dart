@@ -18,7 +18,7 @@ Future<List<String>> loadSystemFontFamilies() async {
   try {
     return await systemFontFamiliesReader();
   } catch (e) {
-    logWarn('failed to read the system font list', error: e);
+    logWarn('failed to read the system font list', target: 'app', error: e);
     return const [];
   }
 }

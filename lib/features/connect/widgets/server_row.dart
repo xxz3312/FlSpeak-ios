@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart'
     hide
         ButtonStyle,
@@ -10,6 +12,7 @@ import 'package:material_ui/material_ui.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flspeak_ffi/flspeak_ffi.dart';
 
+import '../../../core/models.dart';
 import '../../../core/preferences.dart';
 import '../../../core/providers.dart';
 import '../../../core/server_icon.dart';
@@ -20,6 +23,7 @@ import '../../../widgets/common.dart';
 import '../../../widgets/monogram.dart';
 import '../../../widgets/prism.dart';
 import '../../../widgets/server_icon_picker.dart';
+import '../../workspace/widgets/privilege_key_dialog.dart';
 import 'add_server_dialog.dart';
 import 'relative_time.dart';
 
@@ -115,6 +119,13 @@ class _ServerRowState extends ConsumerState<ServerRow> {
                   }
                 },
               ),
+              if (connected)
+                PopupMenuItem(
+                  glyph: AppGlyphs.key,
+                  label: l10n.privilegeKeyMenu,
+                  onPressed: () =>
+                      unawaited(showPrivilegeKeyDialog(context, ref)),
+                ),
               PopupMenuItem(
                 glyph: AppGlyphs.delete,
                 label: l10n.serverRemoveFromList,
@@ -186,7 +197,7 @@ class _ServerRowState extends ConsumerState<ServerRow> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  widget.profile.label,
+                                  serverDisplayName(widget.profile),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: titleStyle,

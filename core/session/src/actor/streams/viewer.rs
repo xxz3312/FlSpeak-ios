@@ -26,6 +26,7 @@ impl Actor {
                 op = "join_stream",
                 stream_id = %stream_id,
                 source_clid,
+                code = stream_error_code(err),
                 error = %err,
                 "failed to start watching screen share"
             );
@@ -45,12 +46,10 @@ impl Actor {
             .session
             .as_ref()
             .ok_or(SessionError::NotConnected)?;
+        if !session.streams.supported() {
+            return Err(SessionError::ScreenShareUnsupported);
+        }
         let Some(info) = session.get_info(&stream_id) else {
-            if !session.streams.supported() {
-                return Err(SessionError::Stream(
-                    "server does not support TS6 screen sharing".into(),
-                ));
-            }
             return Err(SessionError::Stream(
                 "this screen share is not in the current channel".into(),
             ));
@@ -109,7 +108,7 @@ impl Actor {
                     stream_epoch,
                     watch_id,
                     stream_id: target_stream_id,
-                    outcome: Err(StreamError::Aborted),
+                    outcome: Err(StreamError::Aborted(None)),
                 });
                 return;
             }
@@ -134,7 +133,7 @@ impl Actor {
                     stream_epoch,
                     watch_id,
                     stream_id: target_stream_id,
-                    outcome: Err(StreamError::Aborted),
+                    outcome: Err(StreamError::Aborted(None)),
                 });
                 return;
             }
@@ -214,6 +213,7 @@ impl Actor {
                 abort.abort();
                 if let Some(view) = settled_view.borrow_mut().take() {
                     let (closed_tx, closed_rx) = watch::channel(false);
+                    let watch_stream_id = watch.stream_id.clone();
                     session.record_watch_cleanup(&watch.stream_id, closed_rx);
                     self.sync_streams_view();
                     self.emit(SessionEvent::StreamEnded {
@@ -233,17 +233,22 @@ impl Actor {
                             Some(res) => res,
                             None => fut.await,
                         };
-                        let _ = signals.send(SessionSignal::StreamCommandFinished {
-                            epoch,
-                            stream_epoch,
-                            require_matching_epoch: false,
-                            outcome,
-                            reply,
-                        });
+                        let _ = signals.send(SessionSignal::StreamCommandFinished(
+                            StreamCommandFinish {
+                                op: "leave_stream",
+                                stream_id: watch_stream_id,
+                                epoch,
+                                stream_epoch,
+                                require_matching_epoch: false,
+                                outcome,
+                                reply,
+                            },
+                        ));
                     });
                     return;
                 }
                 let mut wait_done = done.clone();
+                let watch_stream_id = watch.stream_id.clone();
                 session.record_watch_cleanup(&watch.stream_id, done);
                 self.sync_streams_view();
                 self.emit(SessionEvent::StreamEnded {
@@ -253,18 +258,22 @@ impl Actor {
                 self.play_cue(SoundCueKind::StreamStop, false, false);
                 tokio::task::spawn_local(async move {
                     let _ = wait_done.wait_for(|&finished| finished).await;
-                    let _ = signals.send(SessionSignal::StreamCommandFinished {
-                        epoch,
-                        stream_epoch,
-                        require_matching_epoch: false,
-                        outcome: Ok(()),
-                        reply,
-                    });
+                    let _ =
+                        signals.send(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                            op: "leave_stream",
+                            stream_id: watch_stream_id,
+                            epoch,
+                            stream_epoch,
+                            require_matching_epoch: false,
+                            outcome: Ok(()),
+                            reply,
+                        }));
                 });
             }
             WatchPhase::Active { view, _task } => {
                 drop(_task);
                 let (closed_tx, closed_rx) = watch::channel(false);
+                let watch_stream_id = watch.stream_id.clone();
                 session.record_watch_cleanup(&watch.stream_id, closed_rx);
                 self.sync_streams_view();
                 self.emit(SessionEvent::StreamEnded {
@@ -284,13 +293,16 @@ impl Actor {
                         Some(res) => res,
                         None => fut.await,
                     };
-                    let _ = signals.send(SessionSignal::StreamCommandFinished {
-                        epoch,
-                        stream_epoch,
-                        require_matching_epoch: false,
-                        outcome,
-                        reply,
-                    });
+                    let _ =
+                        signals.send(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                            op: "leave_stream",
+                            stream_id: watch_stream_id,
+                            epoch,
+                            stream_epoch,
+                            require_matching_epoch: false,
+                            outcome,
+                            reply,
+                        }));
                 });
             }
         }
@@ -377,13 +389,15 @@ impl Actor {
                     },
                 );
             }
-            let _ = signals.send(SessionSignal::StreamCommandFinished {
+            let _ = signals.send(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                op: "send_stream_answer",
+                stream_id,
                 epoch,
                 stream_epoch,
                 require_matching_epoch: true,
                 outcome,
                 reply,
-            });
+            }));
         });
     }
 
@@ -449,13 +463,15 @@ impl Actor {
                     },
                 );
             }
-            let _ = signals.send(SessionSignal::StreamCommandFinished {
+            let _ = signals.send(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                op: "send_stream_ice_candidate",
+                stream_id,
                 epoch,
                 stream_epoch,
                 require_matching_epoch: true,
                 outcome,
                 reply,
-            });
+            }));
         });
     }
 
@@ -537,7 +553,7 @@ impl Actor {
                     session.watch = None;
                 }
                 self.sync_streams_view();
-                if !matches!(err, StreamError::Aborted) {
+                if !matches!(err, StreamError::Aborted(_)) {
                     tracing::warn!(
                         target: "session",
                         op = "join_stream",

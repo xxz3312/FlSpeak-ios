@@ -73,7 +73,7 @@ The iOS client is still in development. Screen sharing, channel file transfers, 
 
 ## Contributing
 
-Everything starts somewhere—why not right here. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow and commit guidelines.
+Everything starts somewhere—why not right here. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for the full workflow and commit guidelines.
 
 ## Community
 

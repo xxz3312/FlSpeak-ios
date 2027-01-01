@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.7"
+version = "0.2.37"
 edition = "2024"
 license = "AGPL-3.0-only"
 repository = "https://github.com/Dr1mH4X/FlSpeak"
@@ -36,8 +36,8 @@ tokio = { version = "1", features = [
 ] }
 tracing = "0.1"
 hickory-resolver = "0.26.4"
-tsclient-rs = "0.5.2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+tsclient-rs = "0.6.0"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2"] }
 rand = "0.10"
 sha1 = "0.10"
 base64 = "0.22"

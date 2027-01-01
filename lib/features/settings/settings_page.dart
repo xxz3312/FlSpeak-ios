@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flspeak_ffi/flspeak_ffi.dart';
@@ -18,12 +19,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/logging/log_export.dart';
 import '../../core/logging/logger.dart';
 import '../../core/models.dart';
 import '../../core/notices.dart';
 import '../../core/hotkey_runtime.dart';
 import '../../core/hotkeys.dart';
 import '../../core/platform/desktop_tray.dart';
+import '../../core/platform/file_export.dart';
 import '../../core/platform/global_hotkey.dart';
 import '../../core/preferences.dart';
 import '../../core/providers.dart';
@@ -271,6 +274,28 @@ class _SettingsPageState extends _SettingsPageStateBase
       generateSection(
         title: l10n.settingsSectionOther,
         items: [
+          Consumer(
+            builder: (context, ref, _) {
+              final showServerQueryClients = ref.watch(
+                preferencesProvider.select((p) => p.showServerQueryClients),
+              );
+              return SettingsTile(
+                key: const ValueKey('settings-show-server-query-clients'),
+                icon: Icons.terminal_rounded,
+                title: l10n.settingsShowServerQueryClients,
+                trailing: Switch(
+                  semanticLabel: l10n.settingsShowServerQueryClients,
+                  value: showServerQueryClients,
+                  onChanged: ref
+                      .read(preferencesProvider.notifier)
+                      .setShowServerQueryClients,
+                ),
+                onTap: () => ref
+                    .read(preferencesProvider.notifier)
+                    .setShowServerQueryClients(!showServerQueryClients),
+              );
+            },
+          ),
           Consumer(
             builder: (context, ref, _) {
               final autoCheckUpdate = ref.watch(

@@ -2,7 +2,7 @@
 
 use super::super::*;
 
-fn map_secret_store_error(err: crate::settings::SecretStoreError) -> SessionError {
+pub(super) fn map_secret_store_error(err: crate::settings::SecretStoreError) -> SessionError {
     match err {
         crate::settings::SecretStoreError::Locked(reason) => SessionError::SecretsLocked(reason),
         other => SessionError::Storage(other.to_string()),
@@ -195,9 +195,9 @@ impl Actor {
             return Err(SessionError::PrivilegeKeyInvalid);
         }
         let client = self.connected()?;
-        if let Err(err) = tsclient_rs::use_privilege_key(&client, trimmed).await {
+        if let Err(err) = tsclient_rs::use_privilege_key(&*client, trimmed, None).await {
             let code = match &err {
-                tsclient_rs::Error::ServerError { id, .. } => id.clone(),
+                tsclient_rs::Error::ServerError { code, .. } => code.to_string(),
                 _ => "network".to_string(),
             };
             tracing::warn!(
@@ -228,6 +228,39 @@ impl Actor {
                     "failed to refresh directory after privilege key redemption: {err}"
                 ),
             });
+        }
+    }
+
+    /// 服务器档案备注为空时，用建连后取得的 `virtualserver_name` 自动回填并持久化。
+    pub(in crate::actor) fn fill_empty_server_label(
+        &mut self,
+        id: &str,
+        server_name: &str,
+    ) -> bool {
+        let mut next_registry = self.registry.clone();
+        if !next_registry.fill_label_if_empty(id, server_name) {
+            return false;
+        }
+        match SettingsManager::save_servers(next_registry.profiles().to_vec(), false) {
+            Ok(()) => {
+                self.registry = next_registry;
+                self.emit(SessionEvent::Servers(self.registry.profiles().to_vec()));
+                tracing::info!(
+                    target: "session",
+                    server_id = %id,
+                    "auto-filled empty server label from virtualserver_name"
+                );
+                true
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target: "session",
+                    server_id = %id,
+                    error = %err,
+                    "failed to persist auto-filled server label"
+                );
+                false
+            }
         }
     }
 

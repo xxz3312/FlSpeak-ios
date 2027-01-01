@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:ui' show Locale;
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flspeak/core/logging/json_lines_file_observer.dart';
+import 'package:flspeak/core/logging/logger.dart';
+import 'package:flspeak/core/models.dart';
 import 'package:flspeak/core/notices.dart';
 import 'package:flspeak/core/platform/android_audio_permission.dart';
 import 'package:flspeak/core/platform/android_session_service.dart';
@@ -9,12 +13,14 @@ import 'package:flspeak/core/preferences.dart';
 import 'package:flspeak/core/providers.dart';
 import 'package:flspeak/core/stream_publisher.dart';
 import 'package:flspeak/core/stream_viewer.dart';
+import 'package:flspeak/l10n/app_localizations.dart';
 import 'package:flspeak_ffi/flspeak_ffi.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:talker/talker.dart';
 
 class _FakeCoreSession extends Fake implements CoreSession {
   _FakeCoreSession(this.eventsController, {this.callLog});
@@ -23,6 +29,7 @@ class _FakeCoreSession extends Fake implements CoreSession {
   final List<String>? callLog;
   final startedShares =
       <({String name, bool audio, int bitrate, int viewerLimit})>[];
+  final joinedStreams = <({String streamId, int sourceClid})>[];
   int stopShareCalls = 0;
   Exception? startScreenShareError;
   final joinResponses = <({int viewerClid, bool accept, String offerSdp})>[];
@@ -45,6 +52,10 @@ class _FakeCoreSession extends Fake implements CoreSession {
   Future<List<ServerIconView>> listServerIcons() async => const [];
 
   @override
+  Future<IdentityListView> listIdentities() async =>
+      const IdentityListView(activeIdentityId: '', identities: []);
+
+  @override
   Future<void> disconnect() async {
     callLog?.add('core.disconnect');
   }
@@ -56,6 +67,14 @@ class _FakeCoreSession extends Fake implements CoreSession {
 
   @override
   Future<void> setPowerMode({required CorePowerMode mode}) async {}
+
+  @override
+  Future<void> joinStream({
+    required String streamId,
+    required int sourceClid,
+  }) async {
+    joinedStreams.add((streamId: streamId, sourceClid: sourceClid));
+  }
 
   @override
   Future<void> startScreenShare({
@@ -203,11 +222,13 @@ class _FakeMediaStreamTrack extends Fake implements MediaStreamTrack {
     required this.trackId,
     required this.trackKind,
     this.callLog,
+    this.settings,
   });
 
   final String trackId;
   final String trackKind;
   final List<String>? callLog;
+  final Map<String, dynamic>? settings;
   bool isEnabled = true;
   bool isStopped = false;
   Map<String, dynamic>? appliedConstraints;
@@ -236,7 +257,8 @@ class _FakeMediaStreamTrack extends Fake implements MediaStreamTrack {
 
   @override
   Map<String, dynamic> getSettings() =>
-      trackKind == 'video' ? const {'width': 1920, 'height': 1080} : const {};
+      settings ??
+      (trackKind == 'video' ? const {'width': 1920, 'height': 1080} : const {});
 
   @override
   Future<void> stop() async {
@@ -296,6 +318,9 @@ class _FakeMediaStream extends Fake implements MediaStream {
 }
 
 class _FakeVideoRenderer extends RTCVideoRenderer {
+  _FakeVideoRenderer({this.asyncFrameDimensions = false});
+
+  final bool asyncFrameDimensions;
   bool initialized = false;
   bool isDisposed = false;
   MediaStream? attachedStream;
@@ -312,9 +337,13 @@ class _FakeVideoRenderer extends RTCVideoRenderer {
   @override
   set srcObject(MediaStream? stream) {
     attachedStream = stream;
-    value = stream == null
-        ? RTCVideoValue.empty
-        : value.copyWith(width: 1920, height: 1080, renderVideo: true);
+    if (stream == null) {
+      value = RTCVideoValue.empty;
+    } else if (asyncFrameDimensions) {
+      value = value.copyWith(renderVideo: true);
+    } else {
+      value = value.copyWith(width: 1920, height: 1080, renderVideo: true);
+    }
   }
 
   @override
@@ -566,6 +595,7 @@ class _FakePublisherWebRtcBindings extends WebRtcBindings {
     this.capabilities = ScreenAudioCapabilities.unsupported,
     this.hostScreenAudioTrack,
     this.hostScreenAudioGate,
+    this.asyncRendererFrameDimensions = false,
   }) : sources =
            sources ??
            [
@@ -603,6 +633,7 @@ class _FakePublisherWebRtcBindings extends WebRtcBindings {
   ScreenAudioCapabilities capabilities;
   MediaStreamTrack? hostScreenAudioTrack;
   Completer<MediaStreamTrack?>? hostScreenAudioGate;
+  final bool asyncRendererFrameDimensions;
   Exception? capturePermissionError;
   Exception? displayMediaError;
   bool throwOnModifiedSetLocalDescription = false;
@@ -705,7 +736,9 @@ class _FakePublisherWebRtcBindings extends WebRtcBindings {
 
   @override
   RTCVideoRenderer createVideoRenderer() {
-    final renderer = _FakeVideoRenderer();
+    final renderer = _FakeVideoRenderer(
+      asyncFrameDimensions: asyncRendererFrameDimensions,
+    );
     createdRenderers.add(renderer);
     return renderer;
   }
@@ -813,7 +846,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -886,7 +923,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -1099,7 +1140,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -1197,7 +1242,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -1312,7 +1361,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -1361,7 +1414,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -1470,7 +1527,11 @@ void main() {
         container.read(sessionViewProvider);
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         pump();
@@ -1534,7 +1595,11 @@ void main() {
         container.read(sessionViewProvider);
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         await _pumpEventQueue();
@@ -1625,7 +1690,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -1701,7 +1770,11 @@ void main() {
         container.read(sessionViewProvider);
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         await _pumpEventQueue();
@@ -1796,7 +1869,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -1935,7 +2012,11 @@ void main() {
 
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -2081,7 +2162,11 @@ void main() {
       addTearDown(sub.close);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -2130,7 +2215,11 @@ void main() {
       addTearDown(sub.close);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -2196,7 +2285,11 @@ void main() {
 
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         await _pumpEventQueue();
@@ -2255,7 +2348,11 @@ void main() {
 
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         await _pumpEventQueue();
@@ -2316,7 +2413,11 @@ void main() {
 
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         await _pumpEventQueue();
@@ -2379,7 +2480,11 @@ void main() {
 
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         await _pumpEventQueue();
@@ -2471,7 +2576,11 @@ void main() {
 
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -2578,7 +2687,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -2631,12 +2744,6 @@ void main() {
         'setLocalDescription',
       ]);
       expect(peer1.transceiversList[1].streamIds, ['mac-display-stream']);
-
-      // Mute toggles track.enabled without re-registering stream.
-      publisher.toggleAudioMute();
-      expect(hostAudioTrack.enabled, isFalse);
-      expect(container.read(streamPublisherProvider).isAudioMuted, isTrue);
-      expect(core.startedShares, hasLength(1));
 
       // Unrelated trackId onAudioTrackEnded is ignored.
       bindings.emitHostAudioEnded('other-track-id');
@@ -2706,7 +2813,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -2870,7 +2981,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -2974,7 +3089,11 @@ void main() {
         container.read(sessionViewProvider);
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         await _pumpEventQueue();
@@ -3006,95 +3125,87 @@ void main() {
       },
     );
 
-    test('mid-stream audio mute toggles track.enabled without re-setupstream, and audioTrack.onEnded keeps video alive', () async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    test(
+      'audioTrack.onEnded keeps video alive and emits audio ended notice',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
 
-      final events = StreamController<CoreEvent>.broadcast();
-      final core = _FakeCoreSession(events);
-      final audioTrack = _FakeMediaStreamTrack(
-        trackId: 'audio-live-1',
-        trackKind: 'audio',
-      );
-      final videoTrack = _FakeMediaStreamTrack(
-        trackId: 'video-live-1',
-        trackKind: 'video',
-      );
-      final bindings = _FakePublisherWebRtcBindings(
-        capabilities: const ScreenAudioCapabilities(
-          screenAudioSupported: true,
-          screenAudioExcludesSelf: true,
-          windowAudioSupported: true,
-          windowAudioExcludesSelf: true,
-          backend: 'wasapi_process_loopback',
-        ),
-        displayStream: _FakeMediaStream(
-          'av-stream',
-          videoTracks: [videoTrack],
-          audioTracks: [audioTrack],
-        ),
-      );
+        final events = StreamController<CoreEvent>.broadcast();
+        final core = _FakeCoreSession(events);
+        final audioTrack = _FakeMediaStreamTrack(
+          trackId: 'audio-live-1',
+          trackKind: 'audio',
+        );
+        final videoTrack = _FakeMediaStreamTrack(
+          trackId: 'video-live-1',
+          trackKind: 'video',
+        );
+        final bindings = _FakePublisherWebRtcBindings(
+          capabilities: const ScreenAudioCapabilities(
+            screenAudioSupported: true,
+            screenAudioExcludesSelf: true,
+            windowAudioSupported: true,
+            windowAudioExcludesSelf: true,
+            backend: 'wasapi_process_loopback',
+          ),
+          displayStream: _FakeMediaStream(
+            'av-stream',
+            videoTracks: [videoTrack],
+            audioTracks: [audioTrack],
+          ),
+        );
 
-      final container = ProviderContainer(
-        overrides: [
-          coreSessionProvider.overrideWithValue(core),
-          webRtcBindingsProvider.overrideWithValue(bindings),
-        ],
-      );
-      addTearDown(() async {
-        await events.close();
-        container.dispose();
-      });
+        final container = ProviderContainer(
+          overrides: [
+            coreSessionProvider.overrideWithValue(core),
+            webRtcBindingsProvider.overrideWithValue(bindings),
+          ],
+        );
+        addTearDown(() async {
+          await events.close();
+          container.dispose();
+        });
 
-      container.read(sessionViewProvider);
-      events.add(
-        const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
-        ),
-      );
-      await _pumpEventQueue();
+        container.read(sessionViewProvider);
+        events.add(
+          const CoreEvent.state(
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
+          ),
+        );
+        await _pumpEventQueue();
 
-      final publisher = container.read(streamPublisherProvider.notifier);
-      expect(
-        await publisher.startScreenShare(
-          sourceId: 'screen:0',
-          sourceName: 'Entire Screen',
-          audio: true,
-        ),
-        isTrue,
-      );
-      expect(core.startedShares, hasLength(1));
-      expect(audioTrack.enabled, isTrue);
+        final publisher = container.read(streamPublisherProvider.notifier);
+        expect(
+          await publisher.startScreenShare(
+            sourceId: 'screen:0',
+            sourceName: 'Entire Screen',
+            audio: true,
+          ),
+          isTrue,
+        );
+        expect(core.startedShares, hasLength(1));
+        expect(audioTrack.enabled, isTrue);
 
-      publisher.toggleAudioMute();
-      expect(container.read(streamPublisherProvider).isAudioMuted, isTrue);
-      expect(container.read(streamPublisherProvider).hasAudio, isTrue);
-      expect(audioTrack.enabled, isFalse);
-      expect(core.startedShares, hasLength(1));
+        // Audio track ends mid-stream: video keeps sharing, notice emitted.
+        audioTrack.onEnded?.call();
+        await _pumpEventQueue();
 
-      publisher.setAudioMuted(false);
-      expect(container.read(streamPublisherProvider).isAudioMuted, isFalse);
-      expect(audioTrack.enabled, isTrue);
-      expect(core.startedShares, hasLength(1));
-
-      // Audio track ends mid-stream: video keeps sharing, notice emitted.
-      audioTrack.onEnded?.call();
-      await _pumpEventQueue();
-
-      final pubState = container.read(streamPublisherProvider);
-      expect(pubState.isSharing, isTrue);
-      expect(pubState.hasAudio, isTrue);
-      expect(pubState.isAudioEnded, isTrue);
-      expect(videoTrack.isStopped, isFalse);
-      expect(core.stopShareCalls, 0);
-      expect(container.read(noticeCenterProvider).map((n) => n.code), [
-        NoticeCode.screenShareAudioEnded,
-      ]);
-
-      // Mute toggle after audio ended is a no-op.
-      publisher.toggleAudioMute();
-      expect(container.read(streamPublisherProvider).isAudioMuted, isFalse);
-    });
+        final pubState = container.read(streamPublisherProvider);
+        expect(pubState.isSharing, isTrue);
+        expect(pubState.hasAudio, isTrue);
+        expect(pubState.isAudioEnded, isTrue);
+        expect(videoTrack.isStopped, isFalse);
+        expect(core.stopShareCalls, 0);
+        expect(container.read(noticeCenterProvider).map((n) => n.code), [
+          NoticeCode.screenShareAudioEnded,
+        ]);
+      },
+    );
 
     test('fixes a=inactive -> a=sendonly on verbatim publisher offer and enables stereo Opus by default when audio is active', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
@@ -3142,7 +3253,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -3348,7 +3463,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -3423,7 +3542,11 @@ void main() {
       container.read(sessionViewProvider);
       events.add(
         const CoreEvent.state(
-          state: CoreSessionState.connected(clientId: 1, channelId: 5),
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
         ),
       );
       await _pumpEventQueue();
@@ -3475,6 +3598,471 @@ void main() {
           .read(appPowerModeProvider.notifier)
           .updateWindowState(minimized: false);
       expect(renderer.srcObject, isNull);
+    });
+
+    test('cleans up local capture and surfaces info notice when core startScreenShare throws screenShareUnsupported', () async {
+      final previousTalker = talker;
+      final testTalker = Talker(
+        logger: TalkerLogger(formatter: const PlainLoggerFormatter()),
+        settings: TalkerSettings(useConsoleLogs: false),
+      );
+      talker = testTalker;
+      addTearDown(() => talker = previousTalker);
+
+      final events = StreamController<CoreEvent>.broadcast();
+      final core = _FakeCoreSession(events)
+        ..startScreenShareError = const CoreError.screenShareUnsupported();
+      final videoTrack = _FakeMediaStreamTrack(
+        trackId: 'video-unsupported',
+        trackKind: 'video',
+      );
+      final displayStream = _FakeMediaStream(
+        'unsupported-display-stream',
+        videoTracks: [videoTrack],
+      );
+      final bindings = _FakePublisherWebRtcBindings(
+        displayStream: displayStream,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          webRtcBindingsProvider.overrideWithValue(bindings),
+        ],
+      );
+      addTearDown(() async {
+        await events.close();
+        container.dispose();
+      });
+
+      container.read(sessionViewProvider);
+      events.add(
+        const CoreEvent.state(
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
+        ),
+      );
+      await _pumpEventQueue();
+
+      final started = await container
+          .read(sessionViewProvider.notifier)
+          .startScreenShare(sourceId: 'screen:0', sourceName: 'Display 0');
+      expect(started, isFalse);
+      expect(videoTrack.isStopped, isTrue);
+      expect(displayStream.disposed, isTrue);
+      expect(container.read(streamPublisherProvider).isActive, isFalse);
+      final notices = container.read(noticeCenterProvider);
+      expect(notices, hasLength(1));
+      expect(notices.single.code, NoticeCode.screenShareUnsupported);
+      expect(notices.single.tone, NoticeTone.info);
+
+      final errorLogs = testTalker.history
+          .where((entry) => entry.logLevel == LogLevel.error)
+          .toList();
+      expect(errorLogs, isEmpty);
+      final unsupportedLogs = testTalker.history
+          .whereType<StructuredTalkerLog>()
+          .where(
+            (entry) =>
+                entry.title == 'stream' &&
+                entry.logLevel == LogLevel.warning &&
+                entry.fields?['code'] == 'screen_share_unsupported',
+          )
+          .toList();
+      expect(unsupportedLogs, hasLength(1));
+    });
+
+    test('SessionController short-circuits startScreenShare and watchStream when screenShareSupported is false', () async {
+      final events = StreamController<CoreEvent>.broadcast();
+      final core = _FakeCoreSession(events);
+      final bindings = _FakePublisherWebRtcBindings();
+
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          webRtcBindingsProvider.overrideWithValue(bindings),
+        ],
+      );
+      addTearDown(() async {
+        await events.close();
+        container.dispose();
+      });
+
+      container.read(sessionViewProvider);
+      events.add(
+        const CoreEvent.state(
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: false,
+          ),
+        ),
+      );
+      await _pumpEventQueue();
+
+      final started = await container
+          .read(sessionViewProvider.notifier)
+          .startScreenShare(sourceId: 'screen:0', sourceName: 'Display 0');
+      expect(started, isFalse);
+      expect(bindings.displayMediaRequests, 0);
+      expect(core.startedShares, isEmpty);
+      expect(container.read(streamPublisherProvider).isActive, isFalse);
+      expect(container.read(noticeCenterProvider), hasLength(1));
+      expect(
+        container.read(noticeCenterProvider).single.code,
+        NoticeCode.screenShareUnsupported,
+      );
+      expect(container.read(noticeCenterProvider).single.tone, NoticeTone.info);
+
+      const stream = StreamView(
+        id: 'stream-unsupported',
+        clientId: 2,
+        name: 'Peer Screen',
+        hasAudio: false,
+      );
+      final watched = await container
+          .read(sessionViewProvider.notifier)
+          .watchStream(stream);
+      expect(watched, isFalse);
+      expect(core.joinedStreams, isEmpty);
+      expect(container.read(sessionViewProvider).watchingStreamId, isNull);
+      expect(container.read(noticeCenterProvider), hasLength(1));
+      expect(
+        container.read(noticeCenterProvider).single.code,
+        NoticeCode.screenShareUnsupported,
+      );
+      expect(container.read(noticeCenterProvider).single.tone, NoticeTone.info);
+    });
+
+    test(
+      'describeCoreError maps screenShareUnsupported to localized notice copy',
+      () {
+        final en = lookupAppLocalizations(const Locale('en'));
+        final zh = lookupAppLocalizations(const Locale('zh'));
+
+        expect(
+          describeCoreError(const CoreError.screenShareUnsupported(), en),
+          en.noticeScreenShareUnsupported,
+        );
+        expect(
+          describeCoreError(const CoreError.screenShareUnsupported(), zh),
+          zh.noticeScreenShareUnsupported,
+        );
+      },
+    );
+
+    test('probes Retina source dimensions when getSettings is empty, detaches preview once measured, and scales viewers', () async {
+      expect(
+        computeScaleResolutionDownBy(
+          sourceWidth: 1936,
+          sourceHeight: 1088,
+          resolution: ScreenShareResolutionPreset.p1080,
+        ),
+        closeTo(1936 / 1920, 0.0001),
+      );
+
+      final events = StreamController<CoreEvent>.broadcast();
+      final core = _FakeCoreSession(events);
+      final displayStream = _FakeMediaStream(
+        'retina-display-stream',
+        videoTracks: [
+          _FakeMediaStreamTrack(
+            trackId: 'video-retina',
+            trackKind: 'video',
+            settings: const {},
+          ),
+        ],
+      );
+      final bindings = _FakePublisherWebRtcBindings(
+        displayStream: displayStream,
+        asyncRendererFrameDimensions: true,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          webRtcBindingsProvider.overrideWithValue(bindings),
+          deepSleepDelayProvider.overrideWithValue(Duration.zero),
+        ],
+      );
+      addTearDown(() async {
+        await events.close();
+        container.dispose();
+      });
+
+      container.read(sessionViewProvider);
+      events.add(
+        const CoreEvent.state(
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
+        ),
+      );
+      await _pumpEventQueue();
+
+      final publisher = container.read(streamPublisherProvider.notifier);
+      expect(
+        await publisher.startScreenShare(
+          sourceId: 'screen:0',
+          sourceName: 'Retina Display',
+          resolution: ScreenShareResolutionPreset.p720,
+          frameRate: ScreenShareFrameRatePreset.fps30,
+        ),
+        isTrue,
+      );
+      events.add(
+        const CoreEvent.screenSharePublished(streamId: 'pub-retina-probe'),
+      );
+      await _pumpEventQueue();
+
+      final renderer = bindings.createdRenderers.single;
+      expect(
+        container.read(streamPublisherProvider).isPreviewExpanded,
+        isFalse,
+      );
+      // Temporarily attached while probing unknown capture dimensions.
+      expect(renderer.srcObject, same(displayStream));
+
+      // Entering deep sleep before the first frame still detaches the preview texture.
+      container
+          .read(appPowerModeProvider.notifier)
+          .updateWindowState(minimized: true);
+      expect(renderer.srcObject, isNull);
+      container
+          .read(appPowerModeProvider.notifier)
+          .updateWindowState(minimized: false);
+      expect(renderer.srcObject, same(displayStream));
+
+      // A viewer joining before the first frame starts at 1.0 until the probe lands.
+      events.add(
+        const CoreEvent.streamViewerJoinRequested(
+          streamId: 'pub-retina-probe',
+          viewerClid: 211,
+        ),
+      );
+      await _pumpEventQueue();
+      final earlySender = bindings.createdPeers.single.sendersList.single;
+      expect(
+        earlySender.updatedParameters?.encodings?.single.scaleResolutionDownBy,
+        1.0,
+      );
+
+      // First captured Retina frame reports 2940x1912: immediately detaches collapsed
+      // preview texture and updates the active viewer's sender scaling.
+      renderer.value = renderer.value.copyWith(width: 2940, height: 1912);
+      renderer.onResize?.call();
+      await _pumpEventQueue();
+
+      expect(renderer.srcObject, isNull);
+      expect(
+        earlySender.updatedParameters?.encodings?.single.scaleResolutionDownBy,
+        closeTo(1912 / 720, 0.0001),
+      );
+
+      // Subsequent viewers immediately receive the cached Retina scale factor
+      // without re-attaching the collapsed preview renderer.
+      events.add(
+        const CoreEvent.streamViewerJoinRequested(
+          streamId: 'pub-retina-probe',
+          viewerClid: 212,
+        ),
+      );
+      await _pumpEventQueue();
+      expect(renderer.srcObject, isNull);
+      final laterSender = bindings.createdPeers.last.sendersList.single;
+      expect(
+        laterSender.updatedParameters?.encodings?.single.scaleResolutionDownBy,
+        closeTo(1912 / 720, 0.0001),
+      );
+    });
+
+    test('preserves probed source dimensions over stale track getSettings after collapsing preview', () async {
+      final events = StreamController<CoreEvent>.broadcast();
+      final core = _FakeCoreSession(events);
+      final bindings = _FakePublisherWebRtcBindings(
+        asyncRendererFrameDimensions: true,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          webRtcBindingsProvider.overrideWithValue(bindings),
+        ],
+      );
+      addTearDown(() async {
+        await events.close();
+        container.dispose();
+      });
+
+      container.read(sessionViewProvider);
+      events.add(
+        const CoreEvent.state(
+          state: CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: true,
+          ),
+        ),
+      );
+      await _pumpEventQueue();
+
+      final publisher = container.read(streamPublisherProvider.notifier);
+      expect(
+        await publisher.startScreenShare(
+          sourceId: 'window:42',
+          sourceName: 'Code Editor',
+          resolution: ScreenShareResolutionPreset.p1080,
+        ),
+        isTrue,
+      );
+      events.add(
+        const CoreEvent.screenSharePublished(streamId: 'pub-resize-preserve'),
+      );
+      await _pumpEventQueue();
+
+      // Expand preview, receive real Retina resize, then collapse preview.
+      publisher.togglePreviewExpanded();
+      final renderer = bindings.createdRenderers.single;
+      renderer.value = renderer.value.copyWith(width: 2940, height: 1912);
+      renderer.onResize?.call();
+      await _pumpEventQueue();
+      publisher.togglePreviewExpanded();
+      expect(renderer.srcObject, isNull);
+
+      // New viewer after collapsing must use 2940x1912 instead of stale 1920x1080 track settings.
+      events.add(
+        const CoreEvent.streamViewerJoinRequested(
+          streamId: 'pub-resize-preserve',
+          viewerClid: 301,
+        ),
+      );
+      await _pumpEventQueue();
+      final sender = bindings.createdPeers.single.sendersList.single;
+      expect(
+        sender.updatedParameters?.encodings?.single.scaleResolutionDownBy,
+        closeTo(1912 / 1080, 0.0001),
+      );
+    });
+
+    Future<List<StructuredTalkerLog>> runTelemetryCase(
+      Map<String, dynamic> trackSettings,
+    ) async {
+      final previousTalker = talker;
+      final testTalker = Talker(
+        logger: TalkerLogger(formatter: const PlainLoggerFormatter()),
+        settings: TalkerSettings(useConsoleLogs: false),
+      );
+      talker = testTalker;
+      addTearDown(() => talker = previousTalker);
+
+      final events = StreamController<CoreEvent>.broadcast();
+      final core = _FakeCoreSession(events);
+      final videoTrack = _FakeMediaStreamTrack(
+        trackId: 'video-hdr-telemetry',
+        trackKind: 'video',
+        settings: trackSettings,
+      );
+      final bindings = _FakePublisherWebRtcBindings(
+        displayStream: _FakeMediaStream(
+          'hdr-telemetry-stream',
+          videoTracks: [videoTrack],
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          webRtcBindingsProvider.overrideWithValue(bindings),
+        ],
+      );
+      addTearDown(() async {
+        await events.close();
+        container.dispose();
+      });
+
+      final started = await container
+          .read(streamPublisherProvider.notifier)
+          .startScreenShare(
+            sourceId: '0',
+            sourceName: 'Display 1',
+            sourceType: SourceType.Screen,
+          );
+      expect(started, isTrue);
+      return testTalker.history
+          .whereType<StructuredTalkerLog>()
+          .where((entry) => entry.title == 'stream')
+          .toList();
+    }
+
+    test('logs info telemetry when Windows WGC FP16 HDR capture activates', () async {
+      final logs = await runTelemetryCase(const <String, dynamic>{
+        'hdrCapturePath': 'wgc_fp16',
+        'hdrColorSpace': 12,
+        'hdrSdrWhiteLevel': 3000,
+        'hdrBorderless': true,
+      });
+
+      final matching = logs
+          .where((entry) => entry.fields?['capture_path'] == 'wgc_fp16')
+          .toList();
+      expect(matching, hasLength(1));
+      expect(matching.single.logLevel, LogLevel.info);
+      expect(matching.single.fields?['source_type'], 'screen');
+      expect(matching.single.fields?['color_space'], 12);
+      expect(matching.single.fields?['sdr_white_level'], 3000);
+      expect(matching.single.fields?['borderless'], isTrue);
+    });
+
+    test('logs warning telemetry when Windows HDR capture degrades to WGC BGRA8 or falls back', () async {
+      final degradedLogs = await runTelemetryCase(const <String, dynamic>{
+        'hdrCapturePath': 'wgc_bgra8',
+        'hdrColorSpace': 12,
+        'hdrSdrWhiteLevel': 2500,
+        'hdrBorderless': true,
+        'hdrCaptureError': 'CreateFreeThreaded_fp16=0x887A0004',
+      });
+      final degraded = degradedLogs
+          .where((entry) => entry.fields?['capture_path'] == 'wgc_bgra8')
+          .toList();
+      expect(degraded, hasLength(1));
+      expect(degraded.single.logLevel, LogLevel.warning);
+      expect(
+        degraded.single.fields?['error'],
+        'CreateFreeThreaded_fp16=0x887A0004',
+      );
+
+      final fallbackLogs = await runTelemetryCase(const <String, dynamic>{
+        'hdrCapturePath': 'default_fallback',
+        'hdrColorSpace': 12,
+        'hdrSdrWhiteLevel': 2500,
+        'hdrCaptureError': 'CreateForMonitor=0x80070057',
+      });
+      final fallback = fallbackLogs
+          .where((entry) => entry.fields?['capture_path'] == 'default_fallback')
+          .toList();
+      expect(fallback, hasLength(1));
+      expect(fallback.single.logLevel, LogLevel.warning);
+      expect(fallback.single.fields?['error'], 'CreateForMonitor=0x80070057');
+    });
+
+    test('logs warning telemetry when Windows HDR DXGI probe fails', () async {
+      final logs = await runTelemetryCase(const <String, dynamic>{
+        'hdrCapturePath': 'default_probe_failed',
+        'hdrCaptureReason': 'output6_unavailable',
+      });
+
+      final probeFailed = logs
+          .where(
+            (entry) => entry.fields?['capture_path'] == 'default_probe_failed',
+          )
+          .toList();
+      expect(probeFailed, hasLength(1));
+      expect(probeFailed.single.logLevel, LogLevel.warning);
+      expect(probeFailed.single.fields?['reason'], 'output6_unavailable');
     });
   });
 }

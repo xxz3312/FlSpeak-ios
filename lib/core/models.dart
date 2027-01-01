@@ -75,6 +75,16 @@ class ChatMessage {
   );
 }
 
+/// 服务器展示名：优先用户备注（或建连后自动回填的虚拟服务器名），为空时回退主机名。
+String serverDisplayName(ServerProfileView server) {
+  final label = server.label.trim();
+  if (label.isNotEmpty) {
+    return label;
+  }
+  final host = server.host.trim();
+  return host.isNotEmpty ? host : server.id;
+}
+
 /// 统一频道成员排序：`talkPower` 降序 → `nickname` 不区分大小写升序 → `id` 升序。
 int compareClients(ClientView a, ClientView b) {
   final byPower = b.talkPower.compareTo(a.talkPower);
@@ -213,6 +223,10 @@ class SessionView {
   const SessionView({
     this.state = const CoreSessionState.disconnected(),
     this.servers = const <ServerProfileView>[],
+    this.identities = const <IdentityView>[],
+    this.activeIdentityId,
+    this.connectedIdentityId,
+    this.identityStoreLocked = false,
     this.serverIconBytes = const <String, Uint8List>{},
     this.channels = const <ChannelView>[],
     this.clients = const <ClientView>[],
@@ -245,6 +259,7 @@ class SessionView {
     this.memberAudioByUid = const <String, CoreMemberAudioOverride>{},
     this.soundCues = defaultSoundCuesSettings,
     this.identityUpgradeTarget,
+    this.identityUpgradeIdentityId,
     this.transfers = const {},
     this.activeFileDownloads = const {},
     this.channelTransferIds = const {},
@@ -256,6 +271,7 @@ class SessionView {
     this.secretsLocked = false,
     this.typingPeers = const <TypingPeerView>[],
     this.channelDescriptionRevisions = const <int, int>{},
+    this.selfAvatarSnapshotRevisions = const <String, int>{},
     this.pendingConnectPassword,
   });
 
@@ -275,6 +291,19 @@ class SessionView {
   /// 网络遥测面板是否固定为常开；只在当前连接内有效。
   final bool networkPanelPinned;
   final List<ServerProfileView> servers;
+
+  /// 本地多身份列表快照。
+  final List<IdentityView> identities;
+
+  /// 全局默认激活身份 ID；未加载时为 `null`。
+  final String? activeIdentityId;
+
+  /// 当前连接、连接中或重连中会话钉死的身份 ID。
+  final String? connectedIdentityId;
+
+  /// 本地身份目录或旧文件损坏锁定写入时为 `true`。
+  final bool identityStoreLocked;
+
   final Map<String, Uint8List> serverIconBytes;
   final List<ChannelView> channels;
   final List<ClientView> clients;
@@ -389,6 +418,9 @@ class SessionView {
   /// 非空表示正在提升身份等级，值为目标等级。
   final int? identityUpgradeTarget;
 
+  /// 正在提升安全等级的身份 ID。
+  final String? identityUpgradeIdentityId;
+
   /// 本地加密凭据库锁定状态（读取或解密失败时阻断写入，需用户确认重置后恢复）。
   final bool secretsLocked;
 
@@ -397,6 +429,9 @@ class SessionView {
 
   /// 按频道 ID 记录的描述缓存失效版本号，收到编辑或删子树通知后仅使受影响频道重查。
   final Map<int, int> channelDescriptionRevisions;
+
+  /// 按身份 ID 记录的离线自头像快照失效版本号，上传/删除头像或删除身份时递增。
+  final Map<String, int> selfAvatarSnapshotRevisions;
 
   /// 自动重连触发建连密码弹窗的待处理请求；由根视图消费并清空。
   final ({String serverId, ConnectPasswordKindView kind, int seq})?
@@ -428,6 +463,12 @@ class SessionView {
     _ => null,
   };
 
+  bool get screenShareSupported => switch (state) {
+    CoreSessionState_Connected(:final screenShareSupported) =>
+      screenShareSupported,
+    _ => false,
+  };
+
   ServerProfileView? get activeServer {
     final id = activeServerId;
     if (id == null) {
@@ -440,6 +481,104 @@ class SessionView {
     }
     return null;
   }
+
+  static IdentityView? findIdentityById(
+    List<IdentityView> identities,
+    String? id,
+  ) {
+    if (id == null || id.isEmpty) {
+      return null;
+    }
+    for (final identity in identities) {
+      if (identity.id == id) {
+        return identity;
+      }
+    }
+    return null;
+  }
+
+  static IdentityView? resolveActiveIdentity(
+    List<IdentityView> identities,
+    String? activeIdentityId,
+  ) {
+    final direct = findIdentityById(identities, activeIdentityId);
+    if (direct != null) {
+      return direct;
+    }
+    return identities.isNotEmpty ? identities.first : null;
+  }
+
+  /// 解析服务器档案生效的身份：当绑定的 `identityId` 在本地身份列表中存在（含已损坏身份）时
+  /// 直接归属该绑定身份，仅在未绑定或绑定 ID 已不存在时回退激活身份（与 Rust `Actor::connect` 一致）。
+  static IdentityView? resolveEffectiveIdentityForServer(
+    List<IdentityView> identities,
+    String? activeIdentityId,
+    ServerProfileView profile,
+  ) =>
+      findIdentityById(identities, profile.identityId) ??
+      resolveActiveIdentity(identities, activeIdentityId);
+
+  static int countServersForIdentity(
+    List<ServerProfileView> servers,
+    List<IdentityView> identities,
+    String? activeIdentityId,
+    String identityId,
+  ) {
+    if (identityId.isEmpty) {
+      return 0;
+    }
+    var count = 0;
+    for (final server in servers) {
+      if (resolveEffectiveIdentityForServer(
+            identities,
+            activeIdentityId,
+            server,
+          )?.id ==
+          identityId) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  static int countBoundServersForIdentity(
+    List<ServerProfileView> servers,
+    String identityId,
+  ) {
+    if (identityId.isEmpty) {
+      return 0;
+    }
+    var count = 0;
+    for (final server in servers) {
+      if (server.identityId == identityId) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  IdentityView? identityById(String? id) => findIdentityById(identities, id);
+
+  IdentityView? get activeIdentity =>
+      resolveActiveIdentity(identities, activeIdentityId);
+
+  IdentityView? get connectedIdentity => identityById(connectedIdentityId);
+
+  /// 解析服务器档案生效的身份：绑定身份存在（含损坏身份）即归属该身份，否则回退激活身份。
+  IdentityView? effectiveIdentityForServer(ServerProfileView profile) =>
+      resolveEffectiveIdentityForServer(identities, activeIdentityId, profile);
+
+  /// 当前实际使用指定身份连接的服务器数量（含显式绑定与跟随激活身份的服务器）。
+  int serverCountForIdentity(String identityId) => countServersForIdentity(
+    servers,
+    identities,
+    activeIdentityId,
+    identityId,
+  );
+
+  /// 显式绑定到指定身份的服务器数量（删除身份时将自动解除绑定）。
+  int boundServerCountForIdentity(String identityId) =>
+      countBoundServersForIdentity(servers, identityId);
 
   ChannelView? channelById(int id) {
     for (final channel in channels) {
@@ -519,6 +658,7 @@ class SessionView {
   }
 
   StreamView? streamForClient(int clientId) {
+    if (!screenShareSupported) return null;
     for (final stream in streams) {
       if (stream.clientId == clientId) {
         return stream;
@@ -533,16 +673,24 @@ class SessionView {
   bool isLocallyMuted(String uid) =>
       uid.isNotEmpty && (memberAudioByUid[uid]?.muted ?? false);
 
+  bool isClientLocallyMutedVisible(ClientView client) =>
+      client.isServerQuery || client.id == selfClientId
+      ? false
+      : isLocallyMuted(client.uid);
+
   int memberVolumeOffsetFor(String uid) =>
       memberAudioByUid[uid]?.volumeOffsetPercent ?? 0;
 
-  bool isClientSpeakingVisible(ClientView client) => client.id == selfClientId
+  bool isClientSpeakingVisible(ClientView client) => client.isServerQuery
+      ? false
+      : client.id == selfClientId
       ? selfSpeaking
       : (speaking.contains(client.id) && !isLocallyMuted(client.uid));
 
   /// 该成员当前是否应在界面上展示屏幕共享徽标：本频道以可观看流清单为准，
   /// 其他频道在尚未切换前以服务端回显的 `isStreaming` 补齐。
   bool isClientSharingScreen(ClientView client) {
+    if (!screenShareSupported || client.isServerQuery) return false;
     if (streamForClient(client.id) != null) {
       return true;
     }
@@ -628,6 +776,10 @@ class SessionView {
     Object? watchingStreamId = _unset,
     CoreSessionState? state,
     List<ServerProfileView>? servers,
+    List<IdentityView>? identities,
+    Object? activeIdentityId = _unset,
+    Object? connectedIdentityId = _unset,
+    bool? identityStoreLocked,
     Map<String, Uint8List>? serverIconBytes,
     List<ChannelView>? channels,
     List<ClientView>? clients,
@@ -659,10 +811,12 @@ class SessionView {
     Map<String, CoreMemberAudioOverride>? memberAudioByUid,
     CoreSoundCuesSettings? soundCues,
     Object? identityUpgradeTarget = _unset,
+    Object? identityUpgradeIdentityId = _unset,
     bool? networkPanelPinned,
     bool? secretsLocked,
     List<TypingPeerView>? typingPeers,
     Map<int, int>? channelDescriptionRevisions,
+    Map<String, int>? selfAvatarSnapshotRevisions,
     Object? pendingConnectPassword = _unset,
   }) => SessionView(
     network: identical(network, _unset)
@@ -673,6 +827,8 @@ class SessionView {
     typingPeers: typingPeers ?? this.typingPeers,
     channelDescriptionRevisions:
         channelDescriptionRevisions ?? this.channelDescriptionRevisions,
+    selfAvatarSnapshotRevisions:
+        selfAvatarSnapshotRevisions ?? this.selfAvatarSnapshotRevisions,
     pendingConnectPassword: identical(pendingConnectPassword, _unset)
         ? this.pendingConnectPassword
         : pendingConnectPassword
@@ -688,6 +844,14 @@ class SessionView {
         : watchingStreamId as String?,
     state: state ?? this.state,
     servers: servers ?? this.servers,
+    identities: identities ?? this.identities,
+    activeIdentityId: identical(activeIdentityId, _unset)
+        ? this.activeIdentityId
+        : activeIdentityId as String?,
+    connectedIdentityId: identical(connectedIdentityId, _unset)
+        ? this.connectedIdentityId
+        : connectedIdentityId as String?,
+    identityStoreLocked: identityStoreLocked ?? this.identityStoreLocked,
     serverIconBytes: serverIconBytes ?? this.serverIconBytes,
     channels: channels ?? this.channels,
     clients: clients ?? this.clients,
@@ -729,6 +893,9 @@ class SessionView {
     identityUpgradeTarget: identical(identityUpgradeTarget, _unset)
         ? this.identityUpgradeTarget
         : identityUpgradeTarget as int?,
+    identityUpgradeIdentityId: identical(identityUpgradeIdentityId, _unset)
+        ? this.identityUpgradeIdentityId
+        : identityUpgradeIdentityId as String?,
   );
 }
 
@@ -747,6 +914,32 @@ String formatByteSize(int bytes) {
 }
 
 /// 把 FFI 错误映射为当前 locale 的文案。
+/// 将 UTC Unix 秒时间戳转为本地时区 `YYYY-MM-DD`。
+String formatLocalEpochDate(int epochSeconds) {
+  final date = DateTime.fromMillisecondsSinceEpoch(
+    epochSeconds * 1000,
+    isUtc: true,
+  ).toLocal();
+  final year = date.year.toString().padLeft(4, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
+  return '$year-$month-$day';
+}
+
+/// 将 UTC Unix 秒时间戳转为本地时区 `YYYY-MM-DD HH:mm`。
+String formatLocalEpochDateTime(int epochSeconds) {
+  final date = DateTime.fromMillisecondsSinceEpoch(
+    epochSeconds * 1000,
+    isUtc: true,
+  ).toLocal();
+  final year = date.year.toString().padLeft(4, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
+  final hour = date.hour.toString().padLeft(2, '0');
+  final minute = date.minute.toString().padLeft(2, '0');
+  return '$year-$month-$day $hour:$minute';
+}
+
 String describeCoreError(
   CoreError error,
   AppLocalizations l10n,
@@ -754,11 +947,27 @@ String describeCoreError(
   CoreError_InvalidAddress() => l10n.errorInvalidAddress,
   CoreError_BlockedAddress() => l10n.errorBlockedAddress,
   CoreError_Connection() => l10n.errorConnectionFailed,
+  CoreError_Timeout() => l10n.noticeConnectTimeout,
+  CoreError_ConnectCancelled() => l10n.errorConnectionFailed,
+  CoreError_ConnectRejected() => l10n.noticeConnectDenied,
+  CoreError_IdentityUpgradeStarted() => l10n.errorConnectionFailed,
+  CoreError_InvalidParameterSize() => l10n.noticeInvalidParameterSize,
   CoreError_ServerPasswordRequired() => l10n.serverPasswordWrong,
   CoreError_ChannelPasswordRequired() => l10n.channelPasswordWrong,
   CoreError_PrivilegeKeyInvalid() => l10n.privilegeKeyInvalid,
   CoreError_PrivilegeKeyPermissionDenied() => l10n.privilegeKeyPermissionDenied,
   CoreError_SecretsLocked() => l10n.secretsLockedHint,
+  CoreError_IdentityStoreLocked() => l10n.errorIdentityStoreLocked,
+  CoreError_IdentityNotFound() => l10n.errorIdentityNotFound,
+  CoreError_IdentityCorrupted() => l10n.errorIdentityCorrupted,
+  CoreError_IdentityAlreadyExists() => l10n.errorIdentityAlreadyExists,
+  CoreError_IdentityInUse() => l10n.errorIdentityInUse,
+  CoreError_IdentityIsLast() => l10n.errorIdentityIsLast,
+  CoreError_IdentityUpgrading() => l10n.errorIdentityUpgrading,
+  CoreError_IdentityImportTooLarge(:final maxBytes) =>
+    l10n.errorIdentityImportTooLarge(formatByteSize(maxBytes)),
+  CoreError_IdentityImportInvalid() => l10n.errorIdentityImportInvalid,
+  CoreError_IdentityImportReadFailed() => l10n.errorIdentityImportReadFailed,
   CoreError_AvatarTooLarge(:final maxBytes) =>
     maxBytes == null
         ? l10n.avatarTooLarge
@@ -775,12 +984,25 @@ String describeCoreError(
   CoreError_CloudCdkInvalid() => l10n.cloudImageErrorInvalid,
   CoreError_CloudCdkExpired() => l10n.cloudImageErrorExpired,
   CoreError_CloudCdkBlocked() => l10n.cloudImageErrorBlocked,
+  CoreError_CloudQuotaExceeded(:final resetsAt) =>
+    (resetsAt != null && resetsAt > 0)
+        ? l10n.cloudImageErrorQuotaExceededWithReset(
+            formatLocalEpochDate(resetsAt),
+          )
+        : l10n.cloudImageErrorQuotaExceeded,
+  CoreError_CloudDailyIpLimit() => l10n.cloudImageErrorDailyIpLimit,
+  CoreError_CloudContentBlocked() => l10n.cloudImageErrorContentBlocked,
   CoreError_FileAlreadyExists() => l10n.fileAlreadyExists,
   CoreError_FileNotFound() => l10n.fileNotFound,
   CoreError_FilePermissionDenied() => l10n.filePermissionDenied,
   CoreError_FileQuotaExceeded() => l10n.fileQuotaExceeded,
   CoreError_FileInvalidPath() => l10n.fileInvalidPath,
   CoreError_OperationUnsupported() => l10n.fileOperationUnsupported,
+  CoreError_ScreenShareUnsupported() => l10n.noticeScreenShareUnsupported,
+  CoreError_PermissionDenied() => l10n.errorPermissionDenied,
+  CoreError_MemberUnavailable() => l10n.kickTargetUnavailable,
+  CoreError_GroupUnavailable() => l10n.groupActionUnavailable,
+  CoreError_OperationFailed() => l10n.noticeUnknown,
   CoreError_TransferCancelled() => l10n.fileTransferCancelled,
   CoreError_SoundCueTooLarge(:final maxBytes) => l10n.soundCueTooLarge(
     formatByteSize(maxBytes),
@@ -806,8 +1028,10 @@ String describeBackendNotice(String code, AppLocalizations l10n) =>
       'session.connect_failed' => l10n.noticeConnectFailed,
       'session.connect_timeout' => l10n.noticeConnectTimeout,
       'session.connect_denied' => l10n.noticeConnectDenied,
+      'session.invalid_parameter_size' => l10n.noticeInvalidParameterSize,
       'session.reconnect_exhausted' => l10n.noticeReconnectExhausted,
       'session.identity_read_failed' => l10n.noticeIdentityReadFailed,
+      'session.identity_store_locked' => l10n.noticeIdentityStoreLocked,
       'session.identity_upgrade_failed' => l10n.noticeIdentityUpgradeFailed,
       'session.identity_thread_failed' => l10n.noticeIdentityThreadFailed,
       'session.history_write_failed' => l10n.noticeHistoryWriteFailed,
@@ -862,6 +1086,12 @@ String describeKickedNotice({
           : l10n.noticeKickedServerWithReason(detail),
     CoreKickKind.ban =>
       detail.isEmpty ? l10n.noticeBanned : l10n.noticeBannedWithReason(detail),
+    CoreKickKind.floodBan =>
+      (banDurationMs != null && banDurationMs > 0)
+          ? l10n.noticeFloodBannedWithDuration(
+              formatBanDuration(banDurationMs, l10n),
+            )
+          : l10n.noticeFloodBanned,
   };
 }
 

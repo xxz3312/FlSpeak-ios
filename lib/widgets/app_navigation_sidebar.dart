@@ -22,6 +22,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/identity/identity.dart';
+import '../core/models.dart';
 import '../core/preferences.dart';
 import '../core/providers.dart';
 import '../core/server_icon.dart';
@@ -173,7 +175,7 @@ class _AppNavigationSidebarState extends ConsumerState<AppNavigationSidebar>
       context: context,
       ref: ref,
       profile: profile,
-      nickname: ref.read(preferencesProvider).nickname,
+      nickname: resolveNicknameForServer(ref, profile),
     );
     if (!mounted) return;
     if (ok) {
@@ -791,7 +793,8 @@ class _SidebarServerTile extends StatelessWidget {
         sideInset: sideInset,
         selected: selected,
         radio: true,
-        semanticLabel: '${server.label} · ${server.host}:${server.port}',
+        semanticLabel:
+            '${serverDisplayName(server)} · ${server.host}:${server.port}',
         onTap: () => onTap?.call(),
         child: _SidebarServerRow(
           server: server,
@@ -856,7 +859,7 @@ class _SidebarServerRow extends StatelessWidget {
                 opacity: labelOpacity,
                 alwaysIncludeSemantics: true,
                 child: Text(
-                  server.label,
+                  serverDisplayName(server),
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,

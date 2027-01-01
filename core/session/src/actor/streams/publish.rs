@@ -40,6 +40,15 @@ impl Actor {
             reply_stream_err("start_screen_share", "", reply, SessionError::NotConnected);
             return;
         };
+        if !session.streams.supported() {
+            reply_stream_err(
+                "start_screen_share",
+                "",
+                reply,
+                SessionError::ScreenShareUnsupported,
+            );
+            return;
+        }
         if session.publish.is_some() || session.starting_publish.is_some() {
             reply_stream_err(
                 "start_screen_share",
@@ -202,15 +211,18 @@ impl Actor {
         let signals = self.signals.clone();
         let epoch = self.connection_epoch;
         let stream_epoch = self.streams.stream_epoch();
+        let stream_id = stream.id().to_string();
         tokio::task::spawn_local(async move {
             let outcome = stream.stop(0).await;
-            let _ = signals.send(SessionSignal::StreamCommandFinished {
+            let _ = signals.send(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                op: "stop_screen_share",
+                stream_id,
                 epoch,
                 stream_epoch,
                 require_matching_epoch: false,
                 outcome,
                 reply,
-            });
+            }));
         });
     }
 
@@ -421,7 +433,7 @@ impl Actor {
             let result = match outcome {
                 Ok(Some(peer)) => {
                     tokio::task::spawn_local(async move {
-                        let _ = peer.kick(1).await;
+                        let _ = peer.close().await;
                     });
                     Err(SessionError::Stream("watch request was cancelled".into()))
                 }
@@ -656,13 +668,15 @@ impl Actor {
                     },
                 );
             }
-            let _ = signals.send(SessionSignal::StreamCommandFinished {
+            let _ = signals.send(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                op: "send_publisher_ice_candidate",
+                stream_id,
                 epoch,
                 stream_epoch,
                 require_matching_epoch: true,
                 outcome,
                 reply,
-            });
+            }));
         });
     }
 
@@ -706,23 +720,16 @@ impl Actor {
                 viewer_clid,
             });
             tokio::task::spawn_local(async move {
-                let outcome = accepted.peer.kick(1).await;
-                if let Err(ref err) = outcome {
-                    tracing::warn!(
-                        target: "session",
-                        stream_id = %stream_id,
-                        viewer_clid,
-                        error = %err,
-                        "failed to kick screen share viewer"
-                    );
-                }
-                let _ = signals.send(SessionSignal::StreamCommandFinished {
+                let outcome = accepted.peer.close().await;
+                let _ = signals.send(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                    op: "kick_stream_viewer",
+                    stream_id,
                     epoch,
                     stream_epoch,
                     require_matching_epoch: false,
                     outcome,
                     reply,
-                });
+                }));
             });
             return;
         }
@@ -744,22 +751,15 @@ impl Actor {
             }
             tokio::task::spawn_local(async move {
                 let outcome = pending.request.deny("").await;
-                if let Err(ref err) = outcome {
-                    tracing::warn!(
-                        target: "session",
-                        stream_id = %stream_id,
-                        viewer_clid,
-                        error = %err,
-                        "failed to deny screen share viewer"
-                    );
-                }
-                let _ = signals.send(SessionSignal::StreamCommandFinished {
+                let _ = signals.send(SessionSignal::StreamCommandFinished(StreamCommandFinish {
+                    op: "kick_stream_viewer",
+                    stream_id,
                     epoch,
                     stream_epoch,
                     require_matching_epoch: false,
                     outcome,
                     reply,
-                });
+                }));
             });
             return;
         }

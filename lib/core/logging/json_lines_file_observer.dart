@@ -39,7 +39,7 @@ class JsonLinesFileObserver extends TalkerObserver {
   static const int _maxQueuedRecords = 2048;
   static const int _batchSize = 128;
 
-  static final RegExp _logName = RegExp(
+  static final RegExp logNamePattern = RegExp(
     r'^(?:frontend|backend|dart|rust)\.(\d{4}-\d{2}-\d{2})\.log$',
   );
 
@@ -173,7 +173,7 @@ class JsonLinesFileObserver extends TalkerObserver {
       final cutoff = now.toUtc().subtract(const Duration(days: _retentionDays));
       await for (final entity in dir.list()) {
         if (entity is! File) continue;
-        final match = _logName.firstMatch(p.basename(entity.path));
+        final match = logNamePattern.firstMatch(p.basename(entity.path));
         if (match == null) continue;
 
         final date = DateTime.tryParse('${match.group(1)}T00:00:00Z');

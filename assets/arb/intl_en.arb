@@ -15,11 +15,22 @@
   "commonDone": "Done",
   "commonCopy": "Copy",
   "commonCopied": "Copied",
-  "loggingUnavailable": "File logging is unavailable.",
+  "loggingUnavailable": "File logging is unavailable",
   "commonRetry": "Retry",
   "connectAddressLabel": "Server address",
-  "connectAddressHint": "Domain, IP, IPv6, or server nickname",
+  "connectAddressHint": "ts.example.com",
   "connectNicknameLabel": "Nickname",
+  "nicknameInvalidLength": "Nickname must be {min}–{max} characters",
+  "@nicknameInvalidLength": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
   "serverLabelField": "Label (optional)",
   "serverLabelHint": "For example: Photo club",
   "serverAdd": "Add server",
@@ -42,14 +53,6 @@
   "serverEmptyTitle": "No servers yet",
   "serverEmptyAction": "Add your first server",
   "serversTitle": "Servers",
-  "serversUsedBy": "{count, plural, =1{Used by 1 server} other{Used by {count} servers}}",
-  "@serversUsedBy": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "sessionConnected": "Connected",
   "sessionConnecting": "Connecting…",
   "sessionLastConnectedNever": "Never connected",
@@ -85,7 +88,6 @@
   "identityTitle": "Identity",
   "identityRename": "Rename",
   "identitySave": "Save",
-  "identityNicknameEmpty": "Nickname cannot be empty.",
   "identityCancel": "Cancel",
   "identityUpgrading": "Upgrading identity level to {target}…",
   "@identityUpgrading": {
@@ -95,7 +97,7 @@
       }
     }
   },
-  "identityUpgraded": "Identity upgraded to level {level}. Reconnecting…",
+  "identityUpgraded": "Identity upgraded to level {level}; reconnecting…",
   "@identityUpgraded": {
     "placeholders": {
       "level": {
@@ -107,8 +109,8 @@
   "avatarTitle": "Avatar",
   "avatarChoose": "Choose image",
   "avatarDelete": "Delete avatar",
-  "avatarTooLarge": "The selected image is too large.",
-  "avatarTooLargeWithLimit": "The selected image is too large. The limit is {limit}.",
+  "avatarTooLarge": "The selected image is too large",
+  "avatarTooLargeWithLimit": "The selected image is too large; the limit is {limit}",
   "@avatarTooLargeWithLimit": {
     "placeholders": {
       "limit": {
@@ -116,13 +118,12 @@
       }
     }
   },
-  "avatarPermissionDenied": "You cannot change your avatar on this server.",
-  "avatarUnsupportedFormat": "Choose a PNG, JPEG, GIF, or WebP image.",
-  "avatarUnavailable": "The avatar could not be updated. Try again.",
-  "avatarRequiresConnection": "Connect to a server to manage your avatar.",
+  "avatarPermissionDenied": "You cannot change your avatar on this server",
+  "avatarUnsupportedFormat": "Choose a PNG, JPEG, GIF, or WebP image",
+  "avatarUnavailable": "The avatar could not be updated; try again",
+  "avatarRequiresConnection": "Connect to a server to manage your avatar",
   "workspaceDropped": "Disconnected",
   "workspaceRetrying": "Retrying…",
-  "channelsSection": "Channels",
   "workspaceNoChannels": "This server has no channels yet.",
   "workspaceOpenMenu": "Open channel menu",
   "channelPasswordProtected": "Channel password required",
@@ -157,14 +158,6 @@
   },
   "chatTabMessages": "Messages",
   "chatTabMedia": "Media",
-  "chatWelcomeTitle": "Welcome to {channel}",
-  "@chatWelcomeTitle": {
-    "placeholders": {
-      "channel": {
-        "type": "String"
-      }
-    }
-  },
   "chatComposerHintTo": "Message {target}",
   "@chatComposerHintTo": {
     "placeholders": {
@@ -290,6 +283,7 @@
   "memberNickname": "Nickname",
   "memberUid": "Unique ID",
   "memberChannel": "Channel",
+  "memberGroups": "Groups",
   "memberUnavailable": "This user is offline",
   "serverEdit": "Edit server",
   "commonSave": "Save",
@@ -322,8 +316,8 @@
   "serverIconRocket": "Rocket",
   "serverIconScience": "Explore",
   "channelIconRetry": "Retry channel icon",
-  "chatRecipientUnavailable": "Recipient is offline. Choose another recipient.",
-  "chatChannelUnavailable": "Join this channel before sending a message.",
+  "chatRecipientUnavailable": "Recipient is offline; choose another recipient",
+  "chatChannelUnavailable": "Join this channel before sending a message",
   "chatDirectAction": "Direct message",
   "pokeAction": "Poke",
   "pokeMessage": "Message",
@@ -370,9 +364,9 @@
       }
     }
   },
-  "chatDestinationChanged": "Destination changed. Confirm and try again.",
+  "chatDestinationChanged": "Destination changed; confirm and try again",
   "chatImageTooLarge": "Images must be no larger than 20 MiB",
-  "chatImageTooLargeWithLimit": "Images must be no larger than {limit}.",
+  "chatImageTooLargeWithLimit": "Images must be no larger than {limit}",
   "@chatImageTooLargeWithLimit": {
     "placeholders": {
       "limit": {
@@ -380,8 +374,8 @@
       }
     }
   },
-  "chatImageUnsupportedFormat": "Choose a PNG, JPEG, GIF, or WebP image.",
-  "chatImageInputFailed": "Could not read the image. Please choose it again.",
+  "chatImageUnsupportedFormat": "Choose a PNG, JPEG, GIF, or WebP image",
+  "chatImageInputFailed": "Could not read the image; please choose it again",
   "chatAttachImage": "Attach image",
   "chatRemoveImage": "Remove image",
   "chatQuote": "Quote",
@@ -402,43 +396,51 @@
   "imageHostToken": "Bearer token (optional)",
   "imageHostRemove": "Clear configuration",
   "imageHostSave": "Save",
-  "imageHostErrorInvalid": "The image host address is invalid.",
-  "imageHostErrorBlocked": "The image host address is blocked.",
-  "imageHostErrorConnection": "Could not connect to the image host.",
-  "imageHostErrorInternal": "The image host operation failed.",
+  "imageHostErrorInvalid": "The image host address is invalid",
+  "imageHostErrorBlocked": "The image host address is blocked",
+  "imageHostErrorConnection": "Could not connect to the image host",
+  "imageHostErrorInternal": "The image host operation failed",
   "imageHostUploadHint": "https://upload.example.com/images/",
   "imageHostPublicHint": "https://images.example.com/",
   "channelPasswordTitle": "Channel password required",
   "channelPasswordLabel": "Channel password",
-  "channelPasswordWrong": "Incorrect password. Try again.",
+  "channelPasswordWrong": "Incorrect password; try again",
   "memberPermissions": "Manage permissions",
   "permissionsUnavailable": "Permissions are unavailable",
   "serverGroups": "Server groups",
   "channelGroups": "Channel groups",
-  "groupCurrent": "Current",
-  "groupAssign": "Assign",
+  "groupInherited": "Inherited",
+  "groupInheritedFrom": "Inherited from {channel}",
+  "@groupInheritedFrom": {
+    "placeholders": {
+      "channel": {
+        "type": "String"
+      }
+    }
+  },
+  "groupActionUnavailable": "This group cannot be modified",
   "chatTabFiles": "Files",
   "chatTabDetails": "Details",
   "fileParent": "Parent folder",
   "fileDownload": "Download file",
   "fileUnlock": "Open",
   "fileListEmpty": "This channel has no files",
-  "fileDownloadFailed": "Could not download or save the file. Try again.",
+  "fileDownloadFailed": "Could not download or save the file; try again",
   "fileDownloadSaved": "File saved",
-  "noticeVoiceInputUnavailable": "Microphone input is unavailable.",
-  "noticeVoiceOutputUnavailable": "Audio output is unavailable.",
-  "noticeVoiceCodecUnavailable": "Could not read the channel codec.",
-  "noticeVoiceCodecUnsupported": "The channel codec is not supported.",
-  "noticeVoiceCaptureFailed": "Audio capture failed.",
-  "noticeVoicePlaybackFailed": "Audio playback failed.",
-  "noticeVoiceCodecFailed": "The audio codec failed.",
-  "noticeVoiceSyncFailed": "Voice state sync failed; it will retry automatically.",
+  "noticeVoiceInputUnavailable": "Microphone input is unavailable",
+  "noticeVoiceOutputUnavailable": "Audio output is unavailable",
+  "noticeVoiceCodecUnavailable": "Could not read the channel codec",
+  "noticeVoiceCodecUnsupported": "The channel codec is not supported",
+  "noticeVoiceCaptureFailed": "Audio capture failed",
+  "noticeVoicePlaybackFailed": "Audio playback failed",
+  "noticeVoiceCodecFailed": "The audio codec failed",
+  "noticeVoiceSyncFailed": "Voice state sync failed; it will retry automatically",
   "noticeHotkeyInAppOnly": "Global hotkey unavailable; working in-app only",
   "noticePttHotkeyPermissionDenied": "Global hotkey requires Input Monitoring permission; working in-app only",
   "noticePttHotkeyPortalPermissionDenied": "Global shortcut unauthorized; reset in System Settings",
-  "noticeConnectionLost": "Connection lost.",
-  "noticeKicked": "You were removed from the server.",
-  "noticeKickedChannel": "You were kicked from the channel.",
+  "noticeConnectionLost": "Connection lost",
+  "noticeKicked": "You were removed from the server",
+  "noticeKickedChannel": "You were kicked from the channel",
   "noticeKickedChannelWithReason": "You were kicked from the channel: {reason}",
   "@noticeKickedChannelWithReason": {
     "placeholders": {
@@ -455,11 +457,20 @@
       }
     }
   },
-  "noticeBanned": "You were banned from the server.",
+  "noticeBanned": "You were banned from the server",
   "noticeBannedWithReason": "You were banned from the server: {reason}",
   "@noticeBannedWithReason": {
     "placeholders": {
       "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "noticeFloodBanned": "Too many connection attempts, temporarily rate-limited by the server; try again in a few minutes",
+  "noticeFloodBannedWithDuration": "Too many connection attempts, temporarily rate-limited by the server; try again in {duration}",
+  "@noticeFloodBannedWithDuration": {
+    "placeholders": {
+      "duration": {
         "type": "String"
       }
     }
@@ -497,26 +508,29 @@
       }
     }
   },
-  "noticeConnectFailed": "Could not connect to the server.",
-  "noticeConnectTimeout": "The connection timed out.",
-  "noticeConnectDenied": "The server refused the connection.",
-  "noticeReconnectExhausted": "Reconnect attempts exhausted.",
-  "noticeIdentityReadFailed": "Could not read the identity.",
-  "noticeIdentityUpgradeFailed": "Identity upgrade failed.",
-  "noticeIdentityThreadFailed": "Could not start the identity upgrade.",
-  "noticeHistoryWriteFailed": "Could not save message history.",
-  "noticeHistoryCompactFailed": "Could not compact message history.",
-  "noticeSettingsLoadFailed": "Could not load settings.",
-  "noticeActorStartFailed": "Could not start the connection service.",
-  "noticeScreenShareAudioEchoWarning": "System audio may include channel voice and cause echo.",
-  "noticeScreenShareWindowAudioUnavailable": "Could not capture this window's audio; sharing video only.",
-  "noticeScreenShareAudioEnded": "Shared audio stopped; continuing with video only.",
-  "noticeUnknown": "The operation failed.",
-  "errorInvalidAddress": "The server address is invalid.",
-  "errorBlockedAddress": "This address is blocked.",
-  "errorConnectionFailed": "Could not connect to the server.",
-  "errorInternal": "An internal error occurred.",
-  "fileConnectionChanged": "Connection changed. Start the download again.",
+  "noticeConnectFailed": "Could not connect to the server",
+  "noticeConnectTimeout": "The connection timed out",
+  "noticeConnectDenied": "The server refused the connection",
+  "noticeInvalidParameterSize": "Nickname or parameter length was rejected by the server; use 3–30 characters",
+  "noticeReconnectExhausted": "Reconnect attempts exhausted",
+  "noticeIdentityReadFailed": "Could not read the identity",
+  "noticeIdentityUpgradeFailed": "Identity upgrade failed",
+  "noticeIdentityThreadFailed": "Could not start the identity upgrade",
+  "noticeHistoryWriteFailed": "Could not save message history",
+  "noticeHistoryCompactFailed": "Could not compact message history",
+  "noticeSettingsLoadFailed": "Could not load settings",
+  "noticeActorStartFailed": "Could not start the connection service",
+  "noticeScreenShareAudioEchoWarning": "System audio may include channel voice and cause echo",
+  "noticeScreenShareWindowAudioUnavailable": "Could not capture this window's audio; sharing video only",
+  "noticeScreenShareAudioEnded": "Shared audio stopped; continuing with video only",
+  "noticeScreenShareUnsupported": "This server does not support screen sharing",
+  "noticeUnknown": "The operation failed",
+  "errorInvalidAddress": "The server address is invalid",
+  "errorBlockedAddress": "This address is blocked",
+  "errorConnectionFailed": "Could not connect to the server",
+  "errorInternal": "An internal error occurred",
+  "errorPermissionDenied": "Permission denied",
+  "fileConnectionChanged": "Connection changed; start the download again",
   "fileCleanupFailed": "Temporary download files could not be removed",
   "kickChannel": "Kick from channel",
   "kickServer": "Kick from server",
@@ -525,7 +539,7 @@
   "kickReason": "Reason (optional)",
   "kickConfirm": "Confirm kick",
   "kickSent": "Kicked {nickname}",
-  "kickTargetUnavailable": "The member is offline or has changed channel. Select them again.",
+  "kickTargetUnavailable": "The member is offline or has changed channel; select them again",
   "kickConnectionChanged": "Connection changed. Try again.",
   "@kickChannelConfirm": {
     "placeholders": {
@@ -571,13 +585,21 @@
   "updateUpToDate": "Already up to date",
   "updateGoDownload": "Download",
   "updateNoLongerRemind": "Don't remind again",
-  "updateCheckFailed": "Failed to check for updates. Try again later.",
+  "updateCheckFailed": "Failed to check for updates; try again later",
   "aboutLicense": "License",
   "aboutOpenSourceNotices": "Open-Source Notices",
   "aboutOpenSourceNoticesFailed": "Failed to load open-source notices",
   "aboutCopySuccess": "Link copied to clipboard",
   "streamSharing": "Sharing screen",
   "streamWatch": "Watch",
+  "streamWatchMember": "Watch {name}'s screen share",
+  "@streamWatchMember": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "streamWatchScreen": "Watch screen share",
   "streamWatching": "Watching",
   "streamStopWatching": "Close stream",
@@ -585,8 +607,6 @@
   "streamMute": "Mute stream",
   "streamUnmute": "Unmute stream",
   "streamVolume": "Stream volume",
-  "streamPublisherMuteAudio": "Mute shared audio",
-  "streamPublisherUnmuteAudio": "Unmute shared audio",
   "streamExpand": "Expand stream",
   "streamCollapse": "Collapse stream",
   "streamFullscreen": "Enter fullscreen",
@@ -594,7 +614,7 @@
   "streamEndedStopped": "Screen share has ended",
   "streamEndedRejected": "Watch request was declined",
   "streamEndedRemoved": "Removed from screen share",
-  "streamNegotiationFailed": "Screen share connection failed. Try again.",
+  "streamNegotiationFailed": "Screen share connection failed; try again",
   "streamStartShare": "Share screen",
   "streamStopShare": "Stop sharing",
   "streamPublishing": "Sharing",
@@ -608,12 +628,12 @@
   },
   "streamPreviewShow": "Show local preview",
   "streamPreviewHide": "Hide local preview",
-  "streamPublishFailed": "Could not start screen share. Check screen recording permissions and try again.",
+  "streamPublishFailed": "Could not start screen share; check screen recording permissions and try again",
   "streamPickerTitle": "Share your screen",
   "streamPickerScreens": "Screens",
   "streamPickerWindows": "Windows",
   "streamPickerRefresh": "Refresh sources",
-  "streamPickerLoadFailed": "Could not load screens and windows. Check screen recording permissions and try again.",
+  "streamPickerLoadFailed": "Could not load screens and windows; check screen recording permissions and try again",
   "streamPickerEmpty": "No shareable screens or windows found",
   "streamPickerResolution": "Resolution",
   "streamPickerFrameRate": "Frame rate",
@@ -644,7 +664,8 @@
   "clientTypeBot": "Bot",
   "clientTypeAiAssistant": "AI assistant",
   "clientTypeFlSpeak": "FlSpeak client",
-  "memberClientSoftware": "Client software",
+  "clientTypeServerQuery": "ServerQuery client",
+  "memberClientSoftware": "Client",
   "settingsLiquidGlass": "Liquid Glass",
   "settingsLiquidGlassNone": "None",
   "settingsLiquidGlassStandard": "Standard",
@@ -728,6 +749,7 @@
   },
   "sessionNotificationDisconnect": "Disconnect",
   "settingsCloseToTray": "Close to tray",
+  "settingsShowServerQueryClients": "Show ServerQuery clients",
   "trayShowWindow": "Show FlSpeak",
   "trayMuteMic": "Mute Mic",
   "trayUnmuteMic": "Unmute Mic",
@@ -746,7 +768,7 @@
   "serverSecretSavedPlaceholder": "Saved",
   "serverSecretClear": "Clear",
   "serverPasswordTitle": "Server password",
-  "serverPasswordWrong": "Server password is required or incorrect.",
+  "serverPasswordWrong": "Server password is required or incorrect",
   "serverDefaultChannelPasswordTitle": "Default channel password",
   "serverPasswordSaveOption": "Save password for this server",
   "serverDefaultChannelPasswordSaveOption": "Save default channel password",
@@ -757,16 +779,16 @@
   "privilegeKeyLabel": "Privilege key",
   "privilegeKeyRequired": "Enter a privilege key.",
   "privilegeKeyRedeem": "Redeem",
-  "privilegeKeyInvalid": "Invalid or already used privilege key.",
-  "privilegeKeyPermissionDenied": "You do not have permission to use a privilege key.",
-  "privilegeKeySuccess": "Privilege key redeemed.",
-  "secretsLockedNotice": "Saved server credentials could not be unlocked.",
-  "secretsLockedHint": "Reset local credentials to save new passwords.",
+  "privilegeKeyInvalid": "Invalid or already used privilege key",
+  "privilegeKeyPermissionDenied": "You do not have permission to use a privilege key",
+  "privilegeKeySuccess": "Privilege key redeemed",
+  "secretsLockedNotice": "Saved server credentials could not be unlocked",
+  "secretsLockedHint": "Reset local credentials to save new passwords",
   "secretsResetAction": "Reset credentials",
   "secretsResetTitle": "Reset local credentials",
   "secretsResetWarning": "Saved server passwords and keys will be cleared.",
   "secretsResetConfirm": "Reset",
-  "secretsResetSuccess": "Local credentials reset.",
+  "secretsResetSuccess": "Local credentials reset",
   "memberStatusPrioritySpeaker": "Priority speaker",
   "chatTyping": "{name} is typing…",
   "@chatTyping": {
@@ -776,18 +798,18 @@
       }
     }
   },
-  "fileAlreadyExists": "A file or folder with this name already exists.",
-  "fileNotFound": "The file or folder no longer exists.",
-  "filePermissionDenied": "You do not have permission for this file action.",
-  "fileQuotaExceeded": "File transfer limit exceeded.",
-  "fileInvalidPath": "Invalid file or folder name.",
-  "fileOperationUnsupported": "This server does not support this operation.",
+  "fileAlreadyExists": "A file or folder with this name already exists",
+  "fileNotFound": "The file or folder no longer exists",
+  "filePermissionDenied": "You do not have permission for this file action",
+  "fileQuotaExceeded": "File transfer limit exceeded",
+  "fileInvalidPath": "Invalid file or folder name",
+  "fileOperationUnsupported": "This server does not support this operation",
   "fileTransferCancelled": "Transfer cancelled",
   "fileUpload": "Upload files",
   "fileUploadSuccess": "File uploaded",
-  "fileUploadFailed": "Could not upload the file. Try again.",
+  "fileUploadFailed": "Could not upload the file; try again",
   "fileDropHint": "Drop files to upload",
-  "fileDropDirectoriesUnsupported": "Folders cannot be uploaded; skipped {count}.",
+  "fileDropDirectoriesUnsupported": "Folders cannot be uploaded; skipped {count}",
   "@fileDropDirectoriesUnsupported": {
     "placeholders": {
       "count": {
@@ -795,7 +817,7 @@
       }
     }
   },
-  "fileDropInvalidSkipped": "Skipped {count} unreadable items.",
+  "fileDropInvalidSkipped": "Skipped {count} unreadable items",
   "@fileDropInvalidSkipped": {
     "placeholders": {
       "count": {
@@ -818,7 +840,7 @@
   "fileNewFolderTitle": "New folder",
   "fileNewFolderHint": "Folder name",
   "fileNewFolderConfirm": "Create",
-  "fileNewFolderUnsupported": "This server does not support creating folders.",
+  "fileNewFolderUnsupported": "This server does not support creating folders",
   "fileRename": "Rename",
   "fileRenameTitle": "Rename",
   "fileRenameHint": "New name",
@@ -845,7 +867,7 @@
     }
   },
   "fileDeleteConfirm": "Delete",
-  "fileBatchPartialFailure": "Completed {succeeded}, failed {failed}.",
+  "fileBatchPartialFailure": "Completed {succeeded}, failed {failed}",
   "@fileBatchPartialFailure": {
     "placeholders": {
       "succeeded": {
@@ -856,7 +878,7 @@
       }
     }
   },
-  "fileBatchCancelled": "Cancelled after {succeeded} items.",
+  "fileBatchCancelled": "Cancelled after {succeeded} items",
   "@fileBatchCancelled": {
     "placeholders": {
       "succeeded": {
@@ -867,7 +889,7 @@
   "fileMoreActions": "More actions",
   "imageUploadModeTsServer": "Server files",
   "imageUploadModeHttpPut": "Custom image host",
-  "chatImageTsChannelOnly": "Only the current channel supports server file images. Switch to a custom image host.",
+  "chatImageTsChannelOnly": "Only the current channel supports server file images; switch to a custom image host",
   "chatImageChannelLocked": "Unlock this channel in Files to view images",
   "chatImageChannelUnavailable": "Image is only available in its original channel",
   "chatExternalImageTapToLoad": "Tap to load external image",
@@ -887,7 +909,7 @@
   "streamQualityCodec": "Codec",
   "mediaSaveImage": "Save image",
   "mediaSaveSuccess": "Image saved",
-  "mediaSaveFailed": "Could not save the image. Try again.",
+  "mediaSaveFailed": "Could not save the image; try again",
   "mediaZoomIn": "Zoom in",
   "mediaZoomOut": "Zoom out",
   "chatImageStackExpand": "Expand {count}",
@@ -933,7 +955,7 @@
   "settingsSoundCueReset": "Reset",
   "settingsSoundCueDefault": "Built-in",
   "settingsSoundCueCustom": "Custom",
-  "soundCueTooLarge": "Audio file exceeds the {maxSize} limit.",
+  "soundCueTooLarge": "Audio file exceeds the {maxSize} limit",
   "@soundCueTooLarge": {
     "placeholders": {
       "maxSize": {
@@ -941,7 +963,7 @@
       }
     }
   },
-  "soundCueTooLong": "Audio clip must be {maxSecs} seconds or shorter.",
+  "soundCueTooLong": "Audio clip must be {maxSecs} seconds or shorter",
   "@soundCueTooLong": {
     "placeholders": {
       "maxSecs": {
@@ -949,19 +971,52 @@
       }
     }
   },
-  "soundCueUnsupportedFormat": "Unsupported or unreadable audio file.",
+  "soundCueUnsupportedFormat": "Unsupported or unreadable audio file",
   "imageUploadModeCloud": "Cloud host",
   "cloudImageCdkLabel": "Redemption code",
   "cloudImageCdkHint": "FLS-XXXX-XXXX-XXXX-XXXX",
-  "cloudImageCdkRequired": "Cloud host needs a redemption code. Open settings to add one.",
+  "cloudImageCdkRequired": "Cloud host needs a redemption code; open settings to add one",
   "cloudImageCdkMissingGuide": "Enter a redemption code to start using Cloud host",
   "cloudImageGetCode": "Get redemption code",
-  "cloudImageErrorInvalid": "Invalid redemption code.",
-  "cloudImageErrorExpired": "This redemption code has expired.",
-  "cloudImageErrorBlocked": "This redemption code has been disabled.",
+  "cloudImageErrorInvalid": "Invalid redemption code",
+  "cloudImageErrorExpired": "This redemption code has expired",
+  "cloudImageErrorBlocked": "This redemption code has been disabled",
+  "cloudImageErrorQuotaExceeded": "Cloud image monthly quota reached; tap to view",
+  "cloudImageErrorQuotaExceededWithReset": "Cloud image monthly quota reached (resets {date}); tap to view",
+  "@cloudImageErrorQuotaExceededWithReset": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "cloudImageErrorDailyIpLimit": "Daily device limit reached for this code, resets tomorrow; tap to view",
+  "cloudImageErrorContentBlocked": "This image was blocked by safety policy",
+  "cloudImageQuotaLowWarning": "Cloud image quota below 15% ({remaining} left); tap to view",
+  "@cloudImageQuotaLowWarning": {
+    "placeholders": {
+      "remaining": {
+        "type": "String"
+      }
+    }
+  },
   "cloudImageStatusActive": "Active",
   "cloudImageStatusExpired": "Expired",
   "cloudImageStatusBlocked": "Disabled",
+  "cloudImageStatusQuotaExceeded": "Quota reached",
+  "cloudImageStatusDailyIpLimit": "Device limit reached",
+  "cloudImageDailyDevices": "Devices today {used} / {limit}",
+  "@cloudImageDailyDevices": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "cloudImageSharedCodeHint": "If this is a shared code, switch to your own code for dedicated quota.",
   "cloudImageExpiresAt": "Expires {date}",
   "@cloudImageExpiresAt": {
     "placeholders": {
@@ -1053,7 +1108,92 @@
   "settingsStorageCacheDir": "Cache directory",
   "settingsStorageLogDir": "Log directory",
   "settingsStorageCopyPath": "Copy path",
+  "settingsStorageLogs": "Logs",
+  "settingsExportLogs": "Export logs",
+  "settingsLogsExported": "Logs exported",
+  "settingsExportLogsEmpty": "No logs to export",
+  "settingsExportLogsFailed": "Failed to export logs",
   "settingsStorageCleanup": "Cleanup",
   "settingsClearCache": "Clear cache",
-  "settingsCacheCleared": "Cache cleared"
+  "settingsCacheCleared": "Cache cleared",
+  "errorIdentityStoreLocked": "Could not read identity data; restore it before editing",
+  "errorIdentityNotFound": "Identity not found",
+  "errorIdentityCorrupted": "This identity is corrupted",
+  "errorIdentityAlreadyExists": "This identity already exists locally",
+  "errorIdentityInUse": "Cannot delete an identity while it is connected or reconnecting",
+  "errorIdentityIsLast": "At least one identity must be kept",
+  "errorIdentityUpgrading": "Cannot delete an identity while its security level is upgrading",
+  "errorIdentityImportTooLarge": "The identity file exceeds the {limit} limit",
+  "@errorIdentityImportTooLarge": {
+    "placeholders": {
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "errorIdentityImportInvalid": "Invalid or corrupted TeamSpeak 3 identity file",
+  "errorIdentityImportReadFailed": "Could not read the selected identity file",
+  "noticeIdentityStoreLocked": "Could not read identity data; editing is locked",
+  "identityStoreLockedBanner": "Could not read identity data",
+  "identityStoreLockedHint": "Editing is paused until identity data is restored",
+  "identityActions": "Actions for {nickname}",
+  "@identityActions": {
+    "placeholders": {
+      "nickname": {
+        "type": "String"
+      }
+    }
+  },
+  "identityCreate": "New identity",
+  "identityCreateButton": "New",
+  "identityCreateAction": "Create",
+  "identitySetAsActive": "Set as active identity",
+  "identityImportTitle": "Import identity",
+  "identityImportAction": "Import",
+  "identityImportDuplicate": "Already exists as “{nickname}”",
+  "@identityImportDuplicate": {
+    "placeholders": {
+      "nickname": {
+        "type": "String"
+      }
+    }
+  },
+  "identityImportSwitchExisting": "Switch to existing",
+  "identityImportPickFailed": "Could not select the identity file",
+  "identityDetailsShow": "Show details",
+  "identityDetailsHide": "Hide details",
+  "identitySecurityLevel": "Security level",
+  "identityTs3Uid": "TS3 UID",
+  "identityTs6Uid": "TS6 UID",
+  "identityDelete": "Delete identity",
+  "identityDeleteTitle": "Delete “{nickname}”?",
+  "@identityDeleteTitle": {
+    "placeholders": {
+      "nickname": {
+        "type": "String"
+      }
+    }
+  },
+  "identityDeleteBody": "This cannot be undone.",
+  "identityDeleteBodyWithServers": "{count, plural, =1{This cannot be undone, and 1 bound server will switch to the active identity.} other{This cannot be undone, and {count} bound servers will switch to the active identity.}}",
+  "@identityDeleteBodyWithServers": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "identityDeleteConfirm": "Delete",
+  "identityDeleted": "Identity deleted",
+  "identityCreated": "Identity created",
+  "identityImported": "Identity imported",
+  "serverIdentityLabel": "Identity",
+  "serverIdentityFollowActive": "Follow active identity",
+  "serverIdentityUnavailable": "Bound identity unavailable",
+  "memberWebPanel": "Web panel",
+  "webPanelOpenAction": "Open panel",
+  "webPanelConfirmTitle": "Open external panel",
+  "webPanelConfirmOpen": "Open",
+  "webPanelUnavailable": "Panel link is unavailable",
+  "webPanelOpenFailed": "Could not open the external panel"
 }

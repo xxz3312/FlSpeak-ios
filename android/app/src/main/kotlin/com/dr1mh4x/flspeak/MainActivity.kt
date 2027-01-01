@@ -15,15 +15,20 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Log
+import android.view.WindowManager
+import android.webkit.MimeTypeMap
 import com.cloudwebrtc.webrtc.audio.AudioSwitchManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     companion object {
+        private const val LOG_TAG = "FlSpeakMainActivity"
         private const val MIC_PERMISSION_REQUEST_CODE = 1001
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1002
 
@@ -34,6 +39,7 @@ class MainActivity : FlutterActivity() {
 
     private var dnsCallback: ConnectivityManager.NetworkCallback? = null
     private var audioRouteController: AndroidAudioRouteController? = null
+    private var audioRoutingChannel: MethodChannel? = null
     private var pendingMicPermissionResult: MethodChannel.Result? = null
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
     private val pendingSessionSyncResults = mutableSetOf<MethodChannel.Result>()
@@ -58,7 +64,12 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         audioRouteController?.release()
         audioRouteController =
-            AndroidAudioRouteController(this).also { controller ->
+            AndroidAudioRouteController(
+                this,
+                onDevicesChanged = {
+                    audioRoutingChannel?.invokeMethod("onAudioDevicesChanged", null)
+                },
+            ).also { controller ->
                 controller.applyMediaDefaults()
             }
         registerFilesChannel(flutterEngine)
@@ -72,6 +83,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         audioRouteController?.release()
         audioRouteController = null
+        audioRoutingChannel?.setMethodCallHandler(null)
+        audioRoutingChannel = null
         pendingMicPermissionResult?.success("denied")
         pendingMicPermissionResult = null
         pendingNotificationPermissionResult?.success(false)
@@ -85,6 +98,7 @@ class MainActivity : FlutterActivity() {
         sessionActionListener?.let { FlSpeakSessionService.clearActionListener(it) }
         sessionActionListener = null
         unregisterDnsCallback()
+        window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }
 
@@ -169,29 +183,31 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun registerAudioRoutingChannel(flutterEngine: FlutterEngine) {
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "flspeak/audio_routing")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "syncAudioRoute" -> {
-                        val sessionActive = call.argument<Boolean>("sessionActive") ?: false
-                        val outputDeviceId = call.argument<String>("outputDeviceId")
-                        val inputDeviceId = call.argument<String>("inputDeviceId")
-                        val micActive = call.argument<Boolean>("micActive") ?: false
-                        audioRouteController?.syncRoute(
-                            sessionActive = sessionActive,
-                            outputDeviceId = outputDeviceId,
-                            inputDeviceId = inputDeviceId,
-                            micActive = micActive,
-                        )
-                        result.success(true)
-                    }
-                    "resetAudioRoute" -> {
-                        audioRouteController?.resetRoute()
-                        result.success(true)
-                    }
-                    else -> result.notImplemented()
+        val channel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "flspeak/audio_routing")
+        audioRoutingChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "syncAudioRoute" -> {
+                    val sessionActive = call.argument<Boolean>("sessionActive") ?: false
+                    val outputDeviceId = call.argument<String>("outputDeviceId")
+                    val inputDeviceId = call.argument<String>("inputDeviceId")
+                    val micActive = call.argument<Boolean>("micActive") ?: false
+                    audioRouteController?.syncRoute(
+                        sessionActive = sessionActive,
+                        outputDeviceId = outputDeviceId,
+                        inputDeviceId = inputDeviceId,
+                        micActive = micActive,
+                    )
+                    result.success(true)
                 }
+                "resetAudioRoute" -> {
+                    audioRouteController?.resetRoute()
+                    result.success(true)
+                }
+                else -> result.notImplemented()
             }
+        }
     }
 
     private fun registerAppLifecycleChannel(flutterEngine: FlutterEngine) {
@@ -199,6 +215,38 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "moveToBackground" -> result.success(moveTaskToBack(true))
+                    "setKeepScreenOn" -> {
+                        val enabled = call.argument<Boolean>("enabled")
+                        if (enabled == null) {
+                            result.error(
+                                "invalid_argument",
+                                "Missing boolean argument 'enabled'",
+                                null,
+                            )
+                            return@setMethodCallHandler
+                        }
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) {
+                                result.success(null)
+                                return@runOnUiThread
+                            }
+                            val currentWindow = window
+                            if (currentWindow == null) {
+                                result.error(
+                                    "window_unavailable",
+                                    "Activity window is unavailable",
+                                    null,
+                                )
+                                return@runOnUiThread
+                            }
+                            if (enabled) {
+                                currentWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            } else {
+                                currentWindow.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
+                            result.success(null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -314,9 +362,14 @@ class MainActivity : FlutterActivity() {
                 Thread {
                     try {
                         val saved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                            val mimeType =
+                                ext.takeIf { it.isNotEmpty() }
+                                    ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+                                    ?: "application/octet-stream"
                             val values = ContentValues().apply {
                                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                                put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                                 put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/FlSpeak")
                                 put(MediaStore.MediaColumns.IS_PENDING, 1)
                             }
@@ -376,16 +429,20 @@ class MainActivity : FlutterActivity() {
                         return
                     }
                     var lastSent: List<String>? = null
-                    fun emitIfChanged(servers: List<String>) {
+                    fun emitIfChanged(servers: List<String>, force: Boolean = false) {
                         runOnUiThread {
                             if (dnsCallback == null) return@runOnUiThread
-                            if (lastSent != servers) {
+                            if (force || lastSent != servers) {
                                 lastSent = servers
                                 sink.success(servers)
                             }
                         }
                     }
                     val callback = object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) {
+                            emitIfChanged(currentDnsServers(), force = true)
+                        }
+
                         override fun onLinkPropertiesChanged(
                             network: Network,
                             linkProperties: LinkProperties,
@@ -394,14 +451,15 @@ class MainActivity : FlutterActivity() {
                         }
 
                         override fun onLost(network: Network) {
-                            emitIfChanged(currentDnsServers())
+                            emitIfChanged(currentDnsServers(), force = true)
                         }
                     }
                     dnsCallback = callback
                     try {
                         manager.registerDefaultNetworkCallback(callback)
                         emitIfChanged(currentDnsServers())
-                    } catch (_: SecurityException) {
+                    } catch (error: SecurityException) {
+                        Log.w(LOG_TAG, "Failed to register Android DNS callback", error)
                         dnsCallback = null
                         sink.success(emptyList<String>())
                     }
@@ -429,7 +487,8 @@ class MainActivity : FlutterActivity() {
         return try {
             val network = manager.activeNetwork ?: return emptyList()
             extractDnsServers(manager.getLinkProperties(network))
-        } catch (_: SecurityException) {
+        } catch (error: SecurityException) {
+            Log.w(LOG_TAG, "Failed to read Android DNS servers", error)
             emptyList()
         }
     }

@@ -161,6 +161,7 @@ pub(crate) fn watch_error_reason(error: &StreamError) -> StreamEndReason {
 pub(crate) fn stream_error(error: StreamError) -> SessionError {
     match error {
         StreamError::NotConnected | StreamError::Disposed => SessionError::NotConnected,
+        StreamError::Unsupported(_) => SessionError::ScreenShareUnsupported,
         StreamError::Client(err) => match crate::channel_tools::protocol_error(err) {
             SessionError::Protocol(message) => SessionError::Stream(message),
             other => other,
@@ -174,7 +175,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use tsclient_rs::Error;
-    use tsclient_rs::stream::{StreamEndedError, StreamJoinDeniedError};
+    use tsclient_rs::stream::{StreamEndedError, StreamJoinDeniedError, StreamsUnsupportedError};
 
     fn info(id: &str, client_id: i32, name: &str, audio: bool) -> StreamInfo {
         StreamInfo {
@@ -299,6 +300,14 @@ mod tests {
         assert!(matches!(
             stream_error(StreamError::Disposed),
             SessionError::NotConnected
+        ));
+        assert!(matches!(
+            stream_error(StreamError::Unsupported(StreamsUnsupportedError {
+                family: tsclient_rs::ServerFamily::Ts3,
+                version: "3.13.7".into(),
+                extensions: Vec::new(),
+            })),
+            SessionError::ScreenShareUnsupported
         ));
         assert!(matches!(
             stream_error(StreamError::Client(Error::CommandTimeout {

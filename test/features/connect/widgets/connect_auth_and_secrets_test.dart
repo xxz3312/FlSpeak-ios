@@ -31,6 +31,7 @@ class _AuthController extends SessionController {
   final SessionView _initial;
   final connectCalls = <ConnectAuthOptionsView?>[];
   final addCalls = <ServerProfileOptionsView?>[];
+  final addedLabels = <String>[];
   final updateCalls = <ServerProfileOptionsView?>[];
   int resetCalls = 0;
   final List<CoreError?> scriptedConnectErrors = [];
@@ -62,6 +63,7 @@ class _AuthController extends SessionController {
     ServerProfileOptionsView? options,
   }) async {
     addCalls.add(options);
+    addedLabels.add(label);
     return ServerProfileView(
       id: 'added-1',
       label: label,
@@ -156,22 +158,31 @@ void main() {
       await tester.tap(find.text('Go'));
       await tester.pumpAndSettle();
 
-      // Step 1: 1028 server password prompt appears with save checkbox unchecked.
-      expect(find.text(_zh.serverPasswordTitle), findsWidgets);
-      expect(
-        find.byKey(const ValueKey('connect-auth-save-checkbox')),
-        findsOneWidget,
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('connect-auth-password-field')),
-        ' srv-pass ',
-      );
-      await tester.tap(
-        find.byKey(const ValueKey('connect-auth-save-checkbox')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('connect-auth-submit')));
-      await tester.pumpAndSettle();
+      // Step 1: 1028 server password prompt appears with save switch off and single semantic label.
+      final semantics = tester.ensureSemantics();
+      try {
+        expect(find.text(_zh.serverPasswordTitle), findsWidgets);
+        final saveSwitch = find.byKey(
+          const ValueKey('connect-auth-save-switch'),
+        );
+        expect(saveSwitch, findsOneWidget);
+        expect(tester.widget<Switch>(saveSwitch).value, isFalse);
+        expect(
+          tester.getSemantics(saveSwitch).label,
+          _zh.serverPasswordSaveOption,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('connect-auth-password-field')),
+          ' srv-pass ',
+        );
+        await tester.tap(saveSwitch);
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(saveSwitch).value, isTrue);
+        await tester.tap(find.byKey(const ValueKey('connect-auth-submit')));
+        await tester.pumpAndSettle();
+      } finally {
+        semantics.dispose();
+      }
 
       // Step 2: 781 default channel password prompt appears with skip button.
       expect(find.text(_zh.serverDefaultChannelPasswordTitle), findsWidgets);
@@ -198,7 +209,7 @@ void main() {
   );
 
   testWidgets(
-    'unsaved temporary connection hides save checkbox and supports skip default channel',
+    'unsaved temporary connection hides save switch and supports skip default channel',
     (tester) async {
       const temporary = ServerProfileView(
         id: 'temp-1',
@@ -241,7 +252,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.byKey(const ValueKey('connect-auth-save-checkbox')),
+        find.byKey(const ValueKey('connect-auth-save-switch')),
         findsNothing,
       );
       await tester.enterText(
@@ -252,7 +263,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.byKey(const ValueKey('connect-auth-save-checkbox')),
+        find.byKey(const ValueKey('connect-auth-save-switch')),
         findsNothing,
       );
       await tester.tap(find.byKey(const ValueKey('connect-auth-skip')));
@@ -440,6 +451,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(controller.addCalls, hasLength(1));
+      expect(controller.addedLabels, ['']);
       expect(
         controller.addCalls.single!.privilegeKey,
         const SecretUpdateView.unchanged(),

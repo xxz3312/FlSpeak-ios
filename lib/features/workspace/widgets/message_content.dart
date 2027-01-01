@@ -859,6 +859,7 @@ class _UrlImage extends StatelessWidget {
       url: url,
       channelId: channelId,
       cacheWidth: maxDecodeWidth,
+      preferThumbnail: true,
     );
     Widget content = _ImageFrame(
       child: onTap == null

@@ -1,6 +1,8 @@
 //! 第三方图片 URL 的抓取器：SSRF 防护、磁盘 LRU 缓存、并发限流、单飞合并与像素维度守卫。
 
 use std::collections::HashMap;
+use std::error::Error as StdError;
+use std::fmt;
 use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -8,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, LOCATION};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
@@ -25,6 +28,7 @@ const MAX_REDIRECTS: usize = 3;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_CONCURRENT_REMOTE_FETCHES: usize = 3;
 const REMOTE_IMAGE_MTIME_TOUCH_INTERVAL: Duration = Duration::from_secs(3600);
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -354,6 +358,10 @@ pub(super) fn seed_remote_image_cache(url: &str, bytes: Vec<u8>) {
     let Some(cache_base) = cache::global_cache_root() else {
         return;
     };
+    seed_remote_image_cache_in(cache_base, url, bytes);
+}
+
+pub(super) fn seed_remote_image_cache_in(cache_base: PathBuf, url: &str, bytes: Vec<u8>) {
     let Ok(parsed) = Url::parse(url.trim()) else {
         return;
     };
@@ -372,6 +380,57 @@ pub(super) fn seed_remote_image_cache(url: &str, bytes: Vec<u8>) {
         file_name: cache_file_name(parsed.as_str()),
         bytes,
     });
+}
+
+#[cfg(test)]
+pub(super) async fn load_remote_image_cache_in(cache_base: PathBuf, url: &str) -> Option<Vec<u8>> {
+    let parsed = Url::parse(url.trim()).ok()?;
+    let (tx, rx) = oneshot::channel();
+    remote_loader().disk.dispatch(RemoteImageDiskJob::Load {
+        cache_base,
+        file_name: cache_file_name(parsed.as_str()),
+        on_done: tx,
+    });
+    rx.await.ok().flatten()
+}
+
+async fn load_valid_cached_bytes(
+    loader: &'static RemoteImageLoader,
+    cache_base: Option<PathBuf>,
+    file_name: &str,
+) -> Option<Vec<u8>> {
+    let base = cache_base?;
+    let (disk_tx, disk_rx) = oneshot::channel();
+    loader.disk.dispatch(RemoteImageDiskJob::Load {
+        cache_base: base.clone(),
+        file_name: file_name.to_owned(),
+        on_done: disk_tx,
+    });
+    if let Ok(Some(bytes)) = disk_rx.await {
+        if looks_like_image(&bytes) && validate_image_dimensions(&bytes).is_ok() {
+            return Some(bytes);
+        }
+        loader.disk.dispatch(RemoteImageDiskJob::Remove {
+            cache_base: base,
+            file_name: file_name.to_owned(),
+        });
+    }
+    None
+}
+
+/// 仅从本地磁盘缓存读取第三方图片字节（经 URL 与图像头校验），零外连且不写负缓存。
+pub async fn load_cached_image(raw_url: &str) -> Option<Vec<u8>> {
+    load_cached_image_with_loader(remote_loader(), cache::global_cache_root(), raw_url).await
+}
+
+async fn load_cached_image_with_loader(
+    loader: &'static RemoteImageLoader,
+    cache_base: Option<PathBuf>,
+    raw_url: &str,
+) -> Option<Vec<u8>> {
+    let validated = validate_url(raw_url).ok()?;
+    let file_name = cache_file_name(validated.as_str());
+    load_valid_cached_bytes(loader, cache_base, &file_name).await
 }
 
 /// 抓取一张第三方 URL 图片，返回原始字节（默认仅允许缓存命中与白名单源自动联网）。
@@ -436,23 +495,9 @@ where
     let file_name = cache_file_name(&key);
 
     // 先查本地磁盘缓存；命中且魔数与像素维度合法时免确认直接返回，零外连。
-    if let Some(base) = cache_base.clone() {
-        let (disk_tx, disk_rx) = oneshot::channel();
-        loader.disk.dispatch(RemoteImageDiskJob::Load {
-            cache_base: base.clone(),
-            file_name: file_name.clone(),
-            on_done: disk_tx,
-        });
-        if let Ok(Some(bytes)) = disk_rx.await {
-            if looks_like_image(&bytes) && validate_image_dimensions(&bytes).is_ok() {
-                negative_cache_remove(loader, &key);
-                return Ok(bytes);
-            }
-            loader.disk.dispatch(RemoteImageDiskJob::Remove {
-                cache_base: base,
-                file_name: file_name.clone(),
-            });
-        }
+    if let Some(bytes) = load_valid_cached_bytes(loader, cache_base.clone(), &file_name).await {
+        negative_cache_remove(loader, &key);
+        return Ok(bytes);
     }
 
     // 未命中缓存时，非白名单且未获用户显式确认直接拒绝，不查负缓存也不发起网络请求。
@@ -464,6 +509,11 @@ where
         && let Some(cached_err) = negative_cache_get(loader, &key, Instant::now())
     {
         return Err(cached_err);
+    }
+
+    // 未命中本地缓存且即将进入网络路径时立即发出不确定态进度，便于前端区分磁盘直出与联网下载。
+    if let Some(cb) = &on_progress {
+        cb(0, None);
     }
 
     let (reply_tx, reply_rx) = oneshot::channel();
@@ -637,7 +687,7 @@ async fn fetch_image_network(
             .get(current.clone())
             .send()
             .await
-            .map_err(|err| ImageError::Request(err.to_string()))?;
+            .map_err(map_fetch_request_error)?;
 
         if response.status().is_redirection() {
             if redirects == MAX_REDIRECTS {
@@ -787,50 +837,117 @@ fn is_forbidden_local_host(host: &str) -> bool {
         || normalized.ends_with(".lan")
 }
 
-async fn build_client(url: &Url) -> Result<Client, ImageError> {
-    let host = url
-        .host_str()
-        .ok_or_else(|| ImageError::InvalidUrl("hostname is missing".into()))?;
-    let port = url
-        .port_or_known_default()
-        .ok_or_else(|| ImageError::InvalidUrl("port is missing".into()))?;
+#[derive(Debug)]
+struct BlockedAddressError(String);
 
-    let (mut builder, has_proxy) = crate::proxy::configure(
+impl fmt::Display for BlockedAddressError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "blocked image address: {}", self.0)
+    }
+}
+
+impl StdError for BlockedAddressError {}
+
+/// 共享连接池专用的公网 DNS 解析器：建连前校验所有返回地址，拒绝任何非公网 IP 以防 SSRF 与 DNS 重绑定。
+struct PublicOnlyDnsResolver;
+
+fn filter_public_addresses(
+    host: &str,
+    addresses: impl IntoIterator<Item = SocketAddr>,
+) -> Result<Vec<SocketAddr>, Box<dyn StdError + Send + Sync>> {
+    let mut public_addresses = Vec::new();
+    for address in addresses {
+        if !is_public_ip(address.ip()) {
+            return Err(Box::new(BlockedAddressError(format!(
+                "{host} -> {}",
+                address.ip()
+            ))));
+        }
+        public_addresses.push(address);
+    }
+    if public_addresses.is_empty() {
+        return Err(Box::new(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "DNS returned no results",
+        )));
+    }
+    Ok(public_addresses)
+}
+
+impl Resolve for PublicOnlyDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addresses = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|err| -> Box<dyn StdError + Send + Sync> { Box::new(err) })?;
+            let public_addresses = filter_public_addresses(&host, addresses)?;
+            let addrs: Addrs = Box::new(public_addresses.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+fn map_fetch_request_error(err: reqwest::Error) -> ImageError {
+    let mut cursor: Option<&(dyn StdError + 'static)> = Some(&err);
+    while let Some(source) = cursor {
+        if let Some(blocked) = source.downcast_ref::<BlockedAddressError>() {
+            return ImageError::BlockedAddress(blocked.0.clone());
+        }
+        cursor = source.source();
+    }
+    ImageError::Request(err.to_string())
+}
+
+static REMOTE_IMAGE_CLIENT_CACHE: OnceLock<Mutex<Option<(crate::proxy::ProxyConfig, Client)>>> =
+    OnceLock::new();
+
+fn cached_remote_image_client(config: &crate::proxy::ProxyConfig) -> Result<Client, ImageError> {
+    let cache = REMOTE_IMAGE_CLIENT_CACHE.get_or_init(|| Mutex::new(None));
+    {
+        let guard = cache.lock();
+        if let Some((cached_config, client)) = guard.as_ref()
+            && cached_config == config
+        {
+            return Ok(client.clone());
+        }
+    }
+    let mut builder = crate::proxy::apply(
         Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
+            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .redirect(Policy::none()),
+        config,
     );
+    if !config.has_proxy() {
+        builder = builder.dns_resolver(Arc::new(PublicOnlyDnsResolver));
+    }
+    let client = builder
+        .build()
+        .map_err(|err| ImageError::Request(err.to_string()))?;
+    *cache.lock() = Some((config.clone(), client.clone()));
+    Ok(client)
+}
+
+async fn build_client(url: &Url) -> Result<Client, ImageError> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| ImageError::InvalidUrl("hostname is missing".into()))?;
+    let _port = url
+        .port_or_known_default()
+        .ok_or_else(|| ImageError::InvalidUrl("port is missing".into()))?;
 
     let literal_host = server::normalize_host(host);
-    if let Ok(ip) = literal_host.parse::<IpAddr>() {
-        if !is_public_ip(ip) {
-            return Err(ImageError::BlockedAddress(host.to_string()));
-        }
-    } else if !has_proxy {
-        let addresses = tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|err| ImageError::Request(format!("DNS resolution failed: {err}")))?;
-        let mut public_addresses: Vec<SocketAddr> = Vec::new();
-        for address in addresses {
-            if !is_public_ip(address.ip()) {
-                return Err(ImageError::BlockedAddress(format!(
-                    "{host} -> {}",
-                    address.ip()
-                )));
-            }
-            public_addresses.push(address);
-        }
-        if public_addresses.is_empty() {
-            return Err(ImageError::Request("DNS returned no results".into()));
-        }
-        builder = builder.resolve_to_addrs(host, &public_addresses);
+    if let Ok(ip) = literal_host.parse::<IpAddr>()
+        && !is_public_ip(ip)
+    {
+        return Err(ImageError::BlockedAddress(host.to_string()));
     }
 
-    builder
-        .build()
-        .map_err(|err| ImageError::Request(err.to_string()))
+    let config = crate::proxy::snapshot();
+    cached_remote_image_client(&config)
 }
 
 fn is_public_ip(ip: IpAddr) -> bool {
@@ -992,6 +1109,22 @@ mod tests {
     fn permits_fake_ip_benchmark_range_for_tun_proxies() {
         let parsed = validate_url("http://198.18.0.4/a.png").unwrap();
         assert!(build_client_blocking(&parsed).is_ok());
+    }
+
+    #[test]
+    fn public_only_dns_filter_rejects_private_and_mixed_results_and_allows_public() {
+        let public = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(104, 16, 1, 1)), 0);
+        let private = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
+
+        let ok = filter_public_addresses("i.146514.xyz", [public]).unwrap();
+        assert_eq!(ok, vec![public]);
+
+        let mixed = filter_public_addresses("dual.example.com", [public, private]).unwrap_err();
+        let blocked = mixed.downcast_ref::<BlockedAddressError>().unwrap();
+        assert!(blocked.0.contains("127.0.0.1"));
+
+        let empty = filter_public_addresses("empty.example.com", []).unwrap_err();
+        assert!(empty.downcast_ref::<BlockedAddressError>().is_none());
     }
 
     fn build_client_blocking(url: &Url) -> Result<Client, ImageError> {
@@ -1476,5 +1609,142 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn load_cached_image_reads_valid_disk_entry_rejects_blocked_and_cleans_corrupt_entries() {
+        let loader = leak_loader();
+        let cache_base = std::env::temp_dir().join(format!(
+            "flspeak-remote-cache-only-test-{:x}",
+            rand::random::<u64>()
+        ));
+        let _ = std::fs::create_dir_all(&cache_base);
+        let png = make_png(4, 4);
+        let url = "https://i.146514.xyz/202612/p_0123456789abcdef0123456789abcdef.webp";
+
+        // Miss returns None without touching network or negative cache.
+        assert_eq!(
+            load_cached_image_with_loader(loader, Some(cache_base.clone()), url).await,
+            None
+        );
+
+        // Valid cached entry returns bytes directly.
+        cache::save_flat(&cache_base, REMOTE_IMAGE_CACHE, &cache_file_name(url), &png).unwrap();
+        assert_eq!(
+            load_cached_image_with_loader(loader, Some(cache_base.clone()), url).await,
+            Some(png.clone())
+        );
+
+        // Corrupt entry returns None and is purged from disk.
+        let corrupt_url = "https://i.146514.xyz/202612/p_fedcba9876543210fedcba9876543210.webp";
+        let corrupt_file = cache_file_name(corrupt_url);
+        cache::save_flat(&cache_base, REMOTE_IMAGE_CACHE, &corrupt_file, b"not-image").unwrap();
+        assert_eq!(
+            load_cached_image_with_loader(loader, Some(cache_base.clone()), corrupt_url).await,
+            None
+        );
+        loader.disk.flush().await;
+        assert!(
+            !cache_base
+                .join(REMOTE_IMAGE_CACHE.dir_name)
+                .join(&corrupt_file)
+                .exists()
+        );
+
+        // Blocked local URL never returns cached bytes even if pre-seeded on disk.
+        let blocked_url = "http://localhost/secret.png";
+        cache::save_flat(
+            &cache_base,
+            REMOTE_IMAGE_CACHE,
+            &cache_file_name(blocked_url),
+            &png,
+        )
+        .unwrap();
+        assert_eq!(
+            load_cached_image_with_loader(loader, Some(cache_base.clone()), blocked_url).await,
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(&cache_base);
+    }
+
+    #[tokio::test]
+    async fn fetch_with_loader_emits_indeterminate_progress_only_on_cache_miss_not_disk_hit() {
+        let loader = leak_loader();
+        let cache_base = std::env::temp_dir().join(format!(
+            "flspeak-remote-progress-test-{:x}",
+            rand::random::<u64>()
+        ));
+        let _ = std::fs::create_dir_all(&cache_base);
+        let png = make_png(4, 4);
+        let url = "https://i.146514.xyz/202612/p_11112222333344445555666677778888.webp";
+
+        // First fetch misses disk cache and emits (0, None) before network completes.
+        let miss_events = Arc::new(Mutex::new(Vec::new()));
+        let miss_capture = Arc::clone(&miss_events);
+        let miss_cb: ProgressCallback = Arc::new(move |done, total| {
+            miss_capture.lock().push((done, total));
+        });
+        let p1 = png.clone();
+        let fetched = fetch_with_loader(
+            loader,
+            Some(cache_base.clone()),
+            url,
+            FetchImageOptions::default(),
+            AutoLoadPolicy::default(),
+            Some(miss_cb),
+            move |_url, _cb| async move { Ok((p1, true)) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fetched, png);
+        assert_eq!(*miss_events.lock(), vec![(0, None)]);
+
+        loader.disk.flush().await;
+
+        // Second fetch hits disk cache and emits zero progress events.
+        let hit_events = Arc::new(Mutex::new(Vec::new()));
+        let hit_capture = Arc::clone(&hit_events);
+        let hit_cb: ProgressCallback = Arc::new(move |done, total| {
+            hit_capture.lock().push((done, total));
+        });
+        let cached = fetch_with_loader(
+            loader,
+            Some(cache_base.clone()),
+            url,
+            FetchImageOptions::default(),
+            AutoLoadPolicy::default(),
+            Some(hit_cb),
+            move |_url, _cb| async move {
+                panic!("disk hit must not invoke network fetcher");
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(cached, png);
+        assert!(hit_events.lock().is_empty());
+
+        // Untrusted uncached rejection emits zero progress events.
+        let denied_events = Arc::new(Mutex::new(Vec::new()));
+        let denied_capture = Arc::clone(&denied_events);
+        let denied_cb: ProgressCallback = Arc::new(move |done, total| {
+            denied_capture.lock().push((done, total));
+        });
+        let denied = fetch_with_loader(
+            loader,
+            Some(cache_base.clone()),
+            "https://tracker.example.com/no-progress.png",
+            FetchImageOptions::default(),
+            AutoLoadPolicy::default(),
+            Some(denied_cb),
+            move |_url, _cb| async move {
+                panic!("untrusted rejection must not invoke network fetcher");
+            },
+        )
+        .await;
+        assert!(matches!(denied, Err(ImageError::ConfirmationRequired)));
+        assert!(denied_events.lock().is_empty());
+
+        let _ = std::fs::remove_dir_all(&cache_base);
     }
 }

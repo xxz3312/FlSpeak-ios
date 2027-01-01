@@ -112,11 +112,15 @@ Future<Uint8List> _readMediaImageBytes(
       .read(externalImageApprovalsProvider)
       .contains(item.url.trim());
   try {
-    return await fetchImage(
+    final bytes = await fetchImage(
       url: item.url,
       allowUntrustedNetwork: approved,
       bypassNegativeCache: false,
     );
+    if (deriveCloudThumbnailUrl(item.url) != null) {
+      markRemoteOriginalCached(item.url);
+    }
+    return bytes;
   } on CoreError_ExternalImageConfirmationRequired {
     if (!context.mounted) {
       throw const CoreError.transferCancelled();
@@ -129,11 +133,15 @@ Future<Uint8List> _readMediaImageBytes(
       throw const CoreError.transferCancelled();
     }
     container.read(externalImageApprovalsProvider.notifier).approve(item.url);
-    return fetchImage(
+    final bytes = await fetchImage(
       url: item.url,
       allowUntrustedNetwork: true,
       bypassNegativeCache: true,
     );
+    if (deriveCloudThumbnailUrl(item.url) != null) {
+      markRemoteOriginalCached(item.url);
+    }
+    return bytes;
   }
 }
 

@@ -18,11 +18,13 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../../core/models.dart';
 import '../../../core/notices.dart';
+import '../../../core/power_mode.dart';
 import '../../../core/preferences.dart';
 import '../../../core/providers.dart';
 import '../../../core/stream_publisher.dart';
 import '../../../core/stream_viewer.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../theme/app_motion.dart';
 import '../../../theme/app_theme.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/monogram.dart';
@@ -265,8 +267,7 @@ class _StreamBanner extends StatelessWidget {
   const _StreamBanner({
     this.containerKey,
     required this.title,
-    this.subtitle,
-    this.badge,
+    this.leadingSemanticLabel,
     required this.actions,
     this.content,
     this.contentHeight,
@@ -274,8 +275,7 @@ class _StreamBanner extends StatelessWidget {
 
   final Key? containerKey;
   final String title;
-  final String? subtitle;
-  final Widget? badge;
+  final String? leadingSemanticLabel;
   final List<Widget> actions;
   final Widget? content;
   final double? contentHeight;
@@ -301,34 +301,19 @@ class _StreamBanner extends StatelessWidget {
                     Icons.screen_share_rounded,
                     size: IconSizes.medium,
                     color: scheme.primary,
+                    semanticLabel: leadingSemanticLabel,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.texts.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (subtitle case final sub?)
-                          Text(
-                            sub,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.texts.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                      ],
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.texts.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  if (badge != null) ...[const SizedBox(width: 8), badge!],
                   for (final action in actions) ...[
                     const SizedBox(width: 4),
                     action,
@@ -365,7 +350,6 @@ class _StreamPublisherBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final scheme = context.scheme;
     final publisherController = ref.read(streamPublisherProvider.notifier);
     final renderer = publisher.renderer;
     final sourceLabel =
@@ -379,21 +363,10 @@ class _StreamPublisherBanner extends ConsumerWidget {
         math.min(216.0, math.max(100.0, (viewportHeight - 290.0) * 0.45));
 
     final publisherActions = <Widget>[
-      if (publisher.isSharing && publisher.hasAudio && !publisher.isAudioEnded)
-        IconButton(
-          key: const ValueKey('stream-publisher-audio-mute-toggle'),
-          onPressed: publisherController.toggleAudioMute,
-          icon: Icon(
-            publisher.isAudioMuted
-                ? Icons.volume_off_rounded
-                : Icons.volume_up_rounded,
-            size: IconSizes.medium,
-            color: publisher.isAudioMuted ? scheme.error : null,
-            semanticLabel: publisher.isAudioMuted
-                ? l10n.streamPublisherUnmuteAudio
-                : l10n.streamPublisherMuteAudio,
-          ),
-        ),
+      _PublisherViewerCountTrigger(
+        viewerCount: publisher.viewerCount,
+        explicitView: explicitView,
+      ),
       if (renderer != null)
         IconButton(
           key: const ValueKey('stream-publisher-preview-toggle'),
@@ -413,19 +386,14 @@ class _StreamPublisherBanner extends ConsumerWidget {
     return _StreamBanner(
       containerKey: const ValueKey('stream-publisher-banner'),
       title: sourceLabel,
-      subtitle: sourceLabel == l10n.streamSharing
+      leadingSemanticLabel: sourceLabel == l10n.streamSharing
           ? null
-          : l10n.streamPublishing,
-      badge: _PublisherViewerCountTrigger(
-        viewerCount: publisher.viewerCount,
-        explicitView: explicitView,
-      ),
+          : l10n.streamSharing,
       actions: [
-        if (publisherActions.isNotEmpty)
-          TonalButtonGroup(
-            size: TonalButtonSize.compact,
-            children: publisherActions,
-          ),
+        TonalButtonGroup(
+          size: TonalButtonSize.compact,
+          children: publisherActions,
+        ),
       ],
       contentHeight: previewHeight,
       content: publisher.isPreviewExpanded && renderer != null
@@ -477,21 +445,41 @@ class _RemoteStreamBanner extends ConsumerStatefulWidget {
 
 class _RemoteStreamBannerState extends ConsumerState<_RemoteStreamBanner> {
   final OverlayPortalController _overlayController = OverlayPortalController();
+  late final StreamViewerController _viewerController;
 
   @override
   void initState() {
     super.initState();
+    _viewerController = ref.read(streamViewerProvider.notifier);
+    if (widget.isWatching) {
+      _viewerController.attachVideoSurface();
+    }
     _syncOverlay(widget.isWatching && widget.viewer.isFullScreen);
   }
 
   @override
   void didUpdateWidget(covariant _RemoteStreamBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isWatching != oldWidget.isWatching) {
+      if (widget.isWatching) {
+        _viewerController.attachVideoSurface();
+      } else {
+        _viewerController.detachVideoSurface();
+      }
+    }
     final fullScreen = widget.isWatching && widget.viewer.isFullScreen;
     final oldFullScreen = oldWidget.isWatching && oldWidget.viewer.isFullScreen;
     if (fullScreen != oldFullScreen) {
       _syncOverlay(fullScreen);
     }
+  }
+
+  @override
+  void dispose() {
+    if (widget.isWatching) {
+      _viewerController.detachVideoSurface();
+    }
+    super.dispose();
   }
 
   void _syncOverlay(bool fullScreen) {
@@ -538,8 +526,6 @@ class _RemoteStreamBannerState extends ConsumerState<_RemoteStreamBanner> {
     final stageHeight =
         widget.stageHeight ??
         math.min(216.0, math.max(100.0, (viewportHeight - 290.0) * 0.45));
-
-    final statusLabel = isWatching ? l10n.streamWatching : l10n.streamSharing;
 
     final actions = isWatching
         ? <Widget>[
@@ -595,7 +581,7 @@ class _RemoteStreamBannerState extends ConsumerState<_RemoteStreamBanner> {
                   icon: Icon(
                     Icons.visibility_rounded,
                     size: IconSizes.medium,
-                    semanticLabel: l10n.streamWatch,
+                    semanticLabel: l10n.streamWatchMember(publisherName),
                   ),
                 ),
               ),
@@ -607,7 +593,6 @@ class _RemoteStreamBannerState extends ConsumerState<_RemoteStreamBanner> {
           ? const ValueKey('stream-viewer-stage')
           : ValueKey('stream-banner-${stream.id}'),
       title: publisherName,
-      subtitle: statusLabel,
       actions: actions,
       contentHeight: isWatching && !viewer.isFullScreen ? stageHeight : null,
       content: isWatching && !viewer.isFullScreen
@@ -680,29 +665,23 @@ class _PublisherViewerCountTrigger extends StatelessWidget {
   final int viewerCount;
   final SessionView? explicitView;
 
-  Widget _buildChip(BuildContext context, VoidCallback onTap) {
+  Widget _buildTrigger(BuildContext context, VoidCallback onTap) {
     final l10n = AppLocalizations.of(context);
     final label = l10n.streamViewerCount(viewerCount);
-    final buttonSize = TonalButtonSize.compact.button;
-    return ElasticPress(
-      child: PressSurface(
-        key: const ValueKey('stream-publisher-viewer-count'),
-        fill: context.raisedSurfaceColor,
-        shape: AppShape.full,
-        look: PressLook.tint,
-        foreground: context.scheme.onSurface,
+    return FilledButton(
+      key: const ValueKey('stream-publisher-viewer-count'),
+      style: ButtonStyle(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         textStyle: context.texts.labelLarge?.copyWith(
           fontWeight: FontWeight.w600,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        minimum: BoxConstraints(minWidth: buttonSize, minHeight: buttonSize),
-        onPressed: onTap,
-        child: Semantics(
-          label: '${l10n.streamViewersTitle}: $label',
-          excludeSemantics: true,
-          child: Text('$viewerCount', maxLines: 1),
-        ),
+      ),
+      onPressed: onTap,
+      child: Semantics(
+        label: '${l10n.streamViewersTitle}: $label',
+        excludeSemantics: true,
+        child: Text('$viewerCount', maxLines: 1),
       ),
     );
   }
@@ -711,7 +690,7 @@ class _PublisherViewerCountTrigger extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     if (context.isCompact) {
-      return _buildChip(
+      return _buildTrigger(
         context,
         () => unawaited(
           showAppModal<void>(
@@ -727,7 +706,7 @@ class _PublisherViewerCountTrigger extends StatelessWidget {
     }
     return PopupAnchor(
       bare: true,
-      targetBuilder: (open) => _buildChip(context, open),
+      targetBuilder: (open) => _buildTrigger(context, open),
       popupBuilder: (popupContext) => SurfaceCard(
         key: const ValueKey('stream-publisher-viewer-list'),
         shape: AppShape.md,

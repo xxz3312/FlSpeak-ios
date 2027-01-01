@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flspeak_ffi/flspeak_ffi.dart';
 
 import '../logging/logger.dart';
+import 'android_app_lifecycle.dart';
 
 /// 同步 Android 活跃网络的 DNS 上游地址到 Rust 解析器。
 class AndroidDnsSync {
@@ -22,27 +23,15 @@ class AndroidDnsSync {
   static Future<void> initialize({
     void Function(List<String> servers)? onUpdate,
   }) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    if (!isAndroidPlatform()) {
       return;
     }
 
     final apply =
         onUpdate ?? (servers) => setAndroidDnsServers(servers: servers);
 
-    try {
-      final initial = await _methodChannel.invokeListMethod<String>(
-        'getDnsServers',
-      );
-      if (initial != null) {
-        apply(initial);
-      }
-    } on PlatformException catch (error) {
-      logWarn(
-        'failed to read initial Android DNS',
-        target: 'app',
-        error: error,
-      );
-    } on MissingPluginException {
+    final available = await _pullInitialDns(apply);
+    if (!available) {
       return;
     }
 
@@ -61,6 +50,41 @@ class AndroidDnsSync {
         );
       },
     );
+  }
+
+  /// 主动重新读取 Android 当前活跃网络 DNS 并刷新 Rust 解析器缓存（如从休眠/后台恢复前台时）。
+  static Future<void> refresh({
+    void Function(List<String> servers)? onUpdate,
+  }) async {
+    if (!isAndroidPlatform()) {
+      return;
+    }
+    final apply =
+        onUpdate ?? (servers) => setAndroidDnsServers(servers: servers);
+    await _pullInitialDns(apply);
+  }
+
+  static Future<bool> _pullInitialDns(
+    void Function(List<String> servers) apply,
+  ) async {
+    try {
+      final current = await _methodChannel.invokeListMethod<String>(
+        'getDnsServers',
+      );
+      if (current != null) {
+        apply(current);
+      }
+      return true;
+    } on PlatformException catch (error) {
+      logWarn(
+        'failed to read Android DNS servers',
+        target: 'app',
+        error: error,
+      );
+      return true;
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   @visibleForTesting

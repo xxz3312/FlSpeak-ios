@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart'
         TextButton;
 import 'package:flspeak_ffi/flspeak_ffi.dart';
 
+import '../../../core/models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/app_theme.dart';
 import '../../../widgets/common.dart';
@@ -23,7 +24,7 @@ Future<bool> showRemoveServerDialog(
   final confirmed = await showAppModal<bool>(
     context,
     title: l10n.serverRemoveTitle,
-    description: l10n.serverRemoveBody(server.label),
+    description: l10n.serverRemoveBody(serverDisplayName(server)),
     builder: (context) => _ServerPreview(server: server),
     footer: (context) => ModalActionBar(
       actions: [
@@ -69,7 +70,7 @@ class _ServerPreview extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  server.label,
+                  serverDisplayName(server),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.texts.bodyLarge?.copyWith(

@@ -11,6 +11,7 @@ import '../../../core/platform/system_fonts.dart';
 import '../../../core/preferences.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/app_theme.dart';
+import '../../../widgets/common.dart';
 import '../../../widgets/prism.dart';
 import '../../../widgets/window_header.dart';
 
@@ -123,31 +124,29 @@ class _FontFamilyViewState extends ConsumerState<FontFamilyView> {
               ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: Sizes.header),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  padding: EdgeInsets.fromLTRB(useBackIcon ? 12 : 16, 8, 12, 8),
                   child: Row(
                     children: [
-                      TonalButtonTheme(
-                        glass: LiquidGlassScope.of(context),
-                        child: ElasticPress(
-                          child: IconButton(
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            iconSize: IconSizes.toolbar,
-                            icon: Semantics(
-                              label: useBackIcon
-                                  ? MaterialLocalizations.of(context)
-                                        .backButtonTooltip
-                                  : MaterialLocalizations.of(context)
-                                        .closeButtonTooltip,
-                              child: GlyphIcon(
-                                useBackIcon
-                                    ? Glyphs.backFor(Theme.of(context).platform)
-                                    : Glyphs.close,
+                      if (useBackIcon) ...[
+                        TonalButtonTheme(
+                          size: TonalButtonSize.section,
+                          glass: LiquidGlassScope.of(context),
+                          child: ElasticPress(
+                            child: IconButton(
+                              onPressed: () => Navigator.of(context).maybePop(),
+                              iconSize: IconSizes.toolbar,
+                              icon: Semantics(
+                                label: MaterialLocalizations.of(context)
+                                    .backButtonTooltip,
+                                child: GlyphIcon(
+                                  Glyphs.backFor(Theme.of(context).platform),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
+                        const SizedBox(width: 8),
+                      ],
                       Expanded(
                         child: WindowDragRegion(
                           child: Semantics(
@@ -161,6 +160,10 @@ class _FontFamilyViewState extends ConsumerState<FontFamilyView> {
                           ),
                         ),
                       ),
+                      if (!useBackIcon) ...[
+                        const SizedBox(width: 8),
+                        const SheetCloseButton(),
+                      ],
                     ],
                   ),
                 ),
@@ -190,7 +193,7 @@ class _FontFamilyViewState extends ConsumerState<FontFamilyView> {
                     slivers: [
                       if (matchesDefault)
                         SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           sliver: SliverToBoxAdapter(
                             child: generateGroup([
                               _buildFontItem(
@@ -203,10 +206,14 @@ class _FontFamilyViewState extends ConsumerState<FontFamilyView> {
                         ),
                       if (filteredInstalled.isNotEmpty) ...[
                         SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           sliver: SliverToBoxAdapter(
                             child: ListHeader(
                               title: l10n.settingsInstalledFonts,
+                              padding: matchesDefault
+                                  ? null
+                                  : listHeaderPaddingOf(context)
+                                        .copyWith(top: 0),
                             ),
                           ),
                         ),

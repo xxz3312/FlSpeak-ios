@@ -160,6 +160,76 @@ void main() {
   );
 
   testWidgets(
+    'appearance page aligns preview and custom sections to prism ListHeader spacing',
+    (tester) async {
+      await _mountSettings(tester);
+      await _openAppearance(tester);
+
+      final ctx = tester.element(find.byType(ThemeSettingsView));
+      final expectedSectionGap = listHeaderPaddingOf(ctx).top;
+
+      final previewRect = tester.getRect(find.byType(ThemeLivePreview));
+      final firstHeaderRect = tester.getRect(find.byType(ListHeader).first);
+      final firstHeaderTitle = tester.getRect(
+        find.descendant(
+          of: find.byType(ListHeader).first,
+          matching: find.byType(Text),
+        ),
+      );
+      expect(firstHeaderRect.top - previewRect.bottom, equals(0));
+      expect(
+        firstHeaderTitle.top - previewRect.bottom,
+        closeTo(expectedSectionGap, 0.01),
+      );
+
+      final fontHeader = find.byKey(
+        const ValueKey('settings-font-family-header'),
+      );
+      final fontCard = find.byKey(const ValueKey('settings-font-family-card'));
+      expect(
+        tester.getRect(fontCard).top - tester.getRect(fontHeader).bottom,
+        equals(0),
+      );
+
+      final colorHeader = find.byKey(const ValueKey('theme-color-header'));
+      final colorBottom = tester.getRect(colorHeader).bottom;
+      final bottomBarHeader = find.byType(ListHeader).at(3);
+      final colorStyleRect = tester.getRect(
+        find.byKey(const ValueKey('theme-color-style')),
+      );
+      final bottomBarTitleRect = tester.getRect(
+        find.descendant(of: bottomBarHeader, matching: find.byType(Text)),
+      );
+      expect(
+        bottomBarTitleRect.top - colorStyleRect.bottom,
+        closeTo(expectedSectionGap, 0.01),
+      );
+      expect(
+        tester.getRect(find.byType(ListHeader).at(2)).top -
+            tester.getRect(find.byKey(const ValueKey('pure-black-on'))).bottom,
+        equals(0),
+      );
+      expect(colorBottom, greaterThan(0));
+
+      final textScaleHeader = find.byKey(
+        const ValueKey('settings-text-scale-header'),
+      );
+      final textScaleMode = find.byKey(
+        const ValueKey('settings-text-scale-mode'),
+      );
+      expect(
+        tester.getRect(textScaleMode).top -
+            tester.getRect(textScaleHeader).bottom,
+        equals(0),
+      );
+      expect(
+        tester.getRect(textScaleHeader).top - tester.getRect(fontCard).bottom,
+        equals(0),
+      );
+    },
+  );
+
+  testWidgets(
     'theme mode, pure black, bottom bar, and liquid glass update preferences',
     (tester) async {
       final container = await _mountSettings(tester);

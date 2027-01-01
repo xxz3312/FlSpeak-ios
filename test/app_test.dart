@@ -24,9 +24,11 @@ import 'package:flspeak/core/hotkeys.dart';
 import 'package:flspeak/features/settings/settings_page.dart';
 import 'package:flspeak/features/settings/widgets/settings_section.dart';
 import 'package:flspeak/features/settings/widgets/image_host_settings_view.dart';
+import 'package:flspeak/features/workspace/widgets/screen_share_picker_dialog.dart';
 import 'package:flspeak/theme/app_theme.dart';
 import 'package:flspeak/core/models.dart';
 import 'package:flspeak/core/notices.dart';
+import 'package:flspeak/core/platform/desktop_window.dart';
 import 'package:flspeak/core/providers.dart';
 import 'package:flspeak/core/preferences.dart';
 import 'package:flspeak/l10n/app_localizations.dart';
@@ -47,10 +49,15 @@ import 'package:flspeak/widgets/update_dot.dart';
 import 'package:talker/talker.dart';
 
 class _PttSession extends SessionController {
-  _PttSession({this.initialPttMode = true, this.initialConnected = true});
+  _PttSession({
+    this.initialPttMode = true,
+    this.initialConnected = true,
+    this.initialScreenShareSupported = true,
+  });
 
   final bool initialPttMode;
   final bool initialConnected;
+  final bool initialScreenShareSupported;
   final presses = <bool>[];
   int disconnectCalls = 0;
   int stopScreenShareCalls = 0;
@@ -58,7 +65,11 @@ class _PttSession extends SessionController {
   @override
   SessionView build() => SessionView(
     state: initialConnected
-        ? const CoreSessionState.connected(clientId: 1, channelId: 5)
+        ? CoreSessionState.connected(
+            clientId: 1,
+            channelId: 5,
+            screenShareSupported: initialScreenShareSupported,
+          )
         : const CoreSessionState.disconnected(),
     pttMode: initialPttMode,
   );
@@ -1419,12 +1430,12 @@ void main() {
       await tester.pumpAndSettle();
 
       final bannerMessage = lookupAppLocalizations(const Locale('zh'))
-          .cloudImageCdkRequired;
+          .cloudImageErrorQuotaExceeded;
       container
           .read(noticeCenterProvider.notifier)
           .show(
             bannerMessage,
-            tone: NoticeTone.info,
+            tone: NoticeTone.warning,
             action: NoticeAction.openImageUploadSettings,
           );
       await tester.pumpAndSettle();
@@ -2054,6 +2065,18 @@ void main() {
         for (final message in expected) {
           expect(find.text(message), findsOneWidget);
         }
+
+        // Let the first batch of banners auto-dismiss (BannerHost caps simultaneous
+        // visible banners at 3) before verifying the 4th NoticeCode.
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+
+        container
+            .read(noticeCenterProvider.notifier)
+            .showCode(NoticeCode.screenShareUnsupported, tone: NoticeTone.info);
+        await tester.pumpAndSettle();
+        expect(find.text(l10n.noticeScreenShareUnsupported), findsOneWidget);
+
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
       }
@@ -2140,7 +2163,11 @@ void main() {
 
       // toggleScreenShare is ignored when not in a channel (channelId == 0).
       controller.setSessionState(
-        const CoreSessionState.connected(clientId: 1, channelId: 0),
+        const CoreSessionState.connected(
+          clientId: 1,
+          channelId: 0,
+          screenShareSupported: true,
+        ),
       );
       await tester.sendKeyDownEvent(
         LogicalKeyboardKey.f15,
@@ -2164,6 +2191,173 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(controller.disconnectCalls, equals(1));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'toggleScreenShare hotkey on unsupported server emits deduplicated info notice without focusing window or opening picker, and still stops active share',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      const windowChannel = MethodChannel('flspeak/window');
+      var focusCalls = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        windowChannel,
+        (call) async {
+          if (call.method == 'focus') {
+            focusCalls++;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          windowChannel,
+          null,
+        ),
+      );
+      WindowChrome.isVisible.value = false;
+      WindowChrome.isMinimized.value = true;
+      addTearDown(WindowChrome.resetStateForTest);
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(hotkey, (
+        call,
+      ) async {
+        if (call.method == 'syncBindings') {
+          final bindings = call.arguments! as List<Object?>;
+          return <String, Object?>{
+            for (final item in bindings.cast<Map<Object?, Object?>>())
+              item['id']! as String: <String, Object?>{
+                'ok': false,
+                'reason': 'unsupportedPlatform',
+                'code': null,
+              },
+          };
+        }
+        return true;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          hotkey,
+          null,
+        ),
+      );
+
+      final l10n = lookupAppLocalizations(const Locale('zh'));
+      final controller = _PttSession(initialScreenShareSupported: false);
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(_PttCore()),
+          storePathProvider.overrideWithValue(
+            '/tmp/flspeak-test/preferences.json',
+          ),
+          sessionViewProvider.overrideWith(() => controller),
+          preferencesStoreProvider.overrideWithValue(
+            PreferencesStore.inMemory(
+              preferences: SessionPreferences(
+                nickname: 'Test',
+                locale: 'zh',
+                hotkeys: <HotkeyAction, HotkeyBinding>{
+                  HotkeyAction.toggleScreenShare: HotkeyBinding(
+                    keyId: LogicalKeyboardKey.f15.keyId,
+                  ),
+                },
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const TsClientApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.f15,
+        platform: 'windows',
+      );
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.f15, platform: 'windows');
+      await tester.pumpAndSettle();
+
+      final firstNotices = container.read(noticeCenterProvider);
+      expect(firstNotices, hasLength(1));
+      expect(firstNotices.single.code, NoticeCode.screenShareUnsupported);
+      expect(firstNotices.single.tone, NoticeTone.info);
+      expect(find.text(l10n.noticeScreenShareUnsupported), findsOneWidget);
+      expect(find.byType(ScreenSharePickerSheet), findsNothing);
+      expect(focusCalls, equals(0));
+      expect(controller.stopScreenShareCalls, equals(0));
+      final firstId = firstNotices.single.id;
+
+      // Repeated press deduplicates the notice in NoticeCenter and refreshes id.
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.f15,
+        platform: 'windows',
+      );
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.f15, platform: 'windows');
+      await tester.pumpAndSettle();
+
+      final secondNotices = container.read(noticeCenterProvider);
+      expect(secondNotices, hasLength(1));
+      expect(secondNotices.single.code, NoticeCode.screenShareUnsupported);
+      expect(secondNotices.single.tone, NoticeTone.info);
+      expect(secondNotices.single.id, greaterThan(firstId));
+      expect(find.byType(ScreenSharePickerSheet), findsNothing);
+      expect(focusCalls, equals(0));
+
+      // Active share can still be stopped via hotkey even when screenShareSupported is false.
+      final activeController = _PttSession(initialScreenShareSupported: false);
+      final activeContainer = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(_PttCore()),
+          storePathProvider.overrideWithValue(
+            '/tmp/flspeak-test/preferences.json',
+          ),
+          sessionViewProvider.overrideWith(() => activeController),
+          streamPublisherProvider.overrideWith(_ActiveStreamPublisher.new),
+          preferencesStoreProvider.overrideWithValue(
+            PreferencesStore.inMemory(
+              preferences: SessionPreferences(
+                nickname: 'Test',
+                locale: 'zh',
+                hotkeys: <HotkeyAction, HotkeyBinding>{
+                  HotkeyAction.toggleScreenShare: HotkeyBinding(
+                    keyId: LogicalKeyboardKey.f15.keyId,
+                  ),
+                },
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(activeContainer.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: activeContainer,
+          child: const TsClientApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.f15,
+        platform: 'windows',
+      );
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.f15, platform: 'windows');
+      await tester.pumpAndSettle();
+
+      expect(activeController.stopScreenShareCalls, equals(1));
+      expect(activeContainer.read(noticeCenterProvider), isEmpty);
+      expect(focusCalls, equals(0));
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

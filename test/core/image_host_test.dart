@@ -32,6 +32,9 @@ class _Api extends FakeRustLibApi {
     monthlyQuotaBytes: 2147483648,
     usedBytes: 536870912,
     maxSingleBytes: 5242880,
+    dailyIpUsed: 1,
+    dailyIpLimit: 5,
+    dailyIpResetsAt: 1799236800,
   );
 
   @override
@@ -149,6 +152,9 @@ void main() {
       monthlyQuotaBytes: 2147483648,
       usedBytes: 536870912,
       maxSingleBytes: 5242880,
+      dailyIpUsed: 1,
+      dailyIpLimit: 5,
+      dailyIpResetsAt: 1799236800,
     );
   });
 
@@ -186,6 +192,18 @@ void main() {
     expect(initial.modeExplicit, isFalse);
     expect(initial.httpPut, isNull);
     expect(flspeakSponsorUrl, 'https://flspeak.dreamhax.cc/#/sponsor');
+    expect(
+      flspeakSponsorUrlForLocale(const Locale('zh')),
+      'https://flspeak.dreamhax.cc/?lang=zh#/sponsor',
+    );
+    expect(
+      flspeakSponsorUrlForLocale(const Locale('zh', 'CN')),
+      'https://flspeak.dreamhax.cc/?lang=zh#/sponsor',
+    );
+    expect(
+      flspeakSponsorUrlForLocale(const Locale('en')),
+      'https://flspeak.dreamhax.cc/?lang=en#/sponsor',
+    );
 
     await first
         .read(imageUploadSettingsProvider.notifier)
@@ -524,6 +542,9 @@ void main() {
         monthlyQuotaBytes: 2147483648,
         usedBytes: 0,
         maxSingleBytes: 5242880,
+        dailyIpUsed: 0,
+        dailyIpLimit: 5,
+        dailyIpResetsAt: 1700000000,
       );
       await expectLater(
         controller.saveCloudCdk('FLS-9999-9999-9999-9999'),
@@ -541,6 +562,9 @@ void main() {
         monthlyQuotaBytes: 2147483648,
         usedBytes: 0,
         maxSingleBytes: 5242880,
+        dailyIpUsed: 0,
+        dailyIpLimit: 5,
+        dailyIpResetsAt: 1799236800,
       );
       await expectLater(
         controller.saveCloudCdk('FLS-8888-8888-8888-8888'),
@@ -577,6 +601,9 @@ void main() {
       monthlyQuotaBytes: 2147483648,
       usedBytes: 0,
       maxSingleBytes: 5242880,
+      dailyIpUsed: 0,
+      dailyIpLimit: 5,
+      dailyIpResetsAt: 1700000000,
     );
     await expectLater(
       controller.saveSettings(
@@ -595,6 +622,9 @@ void main() {
       monthlyQuotaBytes: 2147483648,
       usedBytes: 0,
       maxSingleBytes: 5242880,
+      dailyIpUsed: 0,
+      dailyIpLimit: 5,
+      dailyIpResetsAt: 1799236800,
     );
     await expectLater(
       controller.saveSettings(
@@ -869,6 +899,39 @@ void main() {
       describeCoreError(const CoreError.cloudCdkBlocked(), zh),
       zh.cloudImageErrorBlocked,
     );
+    expect(
+      describeCoreError(const CoreError.cloudQuotaExceeded(resetsAt: null), en),
+      en.cloudImageErrorQuotaExceeded,
+    );
+    expect(
+      describeCoreError(const CoreError.cloudQuotaExceeded(resetsAt: null), zh),
+      zh.cloudImageErrorQuotaExceeded,
+    );
+    final resetTs = DateTime.utc(2027, 5, 1, 12).millisecondsSinceEpoch ~/ 1000;
+    expect(
+      describeCoreError(CoreError.cloudQuotaExceeded(resetsAt: resetTs), en),
+      contains(formatLocalEpochDate(resetTs)),
+    );
+    expect(
+      describeCoreError(CoreError.cloudQuotaExceeded(resetsAt: resetTs), zh),
+      contains(formatLocalEpochDate(resetTs)),
+    );
+    expect(
+      describeCoreError(const CoreError.cloudDailyIpLimit(resetsAt: null), en),
+      en.cloudImageErrorDailyIpLimit,
+    );
+    expect(
+      describeCoreError(const CoreError.cloudDailyIpLimit(resetsAt: null), zh),
+      zh.cloudImageErrorDailyIpLimit,
+    );
+    expect(
+      describeCoreError(const CoreError.cloudContentBlocked(), en),
+      en.cloudImageErrorContentBlocked,
+    );
+    expect(
+      describeCoreError(const CoreError.cloudContentBlocked(), zh),
+      zh.cloudImageErrorContentBlocked,
+    );
 
     expect(
       describeCoreError(const CoreError.fileAlreadyExists(), en),
@@ -882,5 +945,252 @@ void main() {
       describeCoreError(const CoreError.operationUnsupported(), en),
       en.fileOperationUnsupported,
     );
+    expect(
+      describeCoreError(const CoreError.permissionDenied(), en),
+      en.errorPermissionDenied,
+    );
+    expect(
+      describeCoreError(const CoreError.permissionDenied(), zh),
+      zh.errorPermissionDenied,
+    );
+    expect(
+      describeCoreError(const CoreError.memberUnavailable(), en),
+      en.kickTargetUnavailable,
+    );
+    expect(
+      describeCoreError(const CoreError.memberUnavailable(), zh),
+      zh.kickTargetUnavailable,
+    );
+    expect(
+      describeCoreError(const CoreError.groupUnavailable(), en),
+      en.groupActionUnavailable,
+    );
+    expect(
+      describeCoreError(const CoreError.groupUnavailable(), zh),
+      zh.groupActionUnavailable,
+    );
+    expect(
+      describeCoreError(const CoreError.operationFailed(), en),
+      en.noticeUnknown,
+    );
+    expect(
+      describeCoreError(const CoreError.operationFailed(), zh),
+      zh.noticeUnknown,
+    );
+  });
+
+  test('uploadChatImage routes cloud quota/IP limits to clickable warning banners and blocks content as error', () async {
+    api.imageUploadSettings = const CoreImageUploadSettings(
+      mode: CoreImageUploadMode.flspeakCloud,
+      modeExplicit: true,
+      cloudCdk: 'FLS-2345-6789-ABCD-EFGH',
+    );
+    final core = _FakeCoreSession();
+    final container = ProviderContainer(
+      overrides: [
+        coreSessionProvider.overrideWithValue(core),
+        sessionViewProvider.overrideWith(
+          () => _ConnectedSessionController(
+            const SessionView(
+              state: CoreSessionState.connected(clientId: 1, channelId: 5),
+              chatScope: ChatScope.channel,
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final resetTs = DateTime.utc(2027, 5, 1, 12).millisecondsSinceEpoch ~/ 1000;
+    api.cloudUploadError = CoreError.cloudQuotaExceeded(resetsAt: resetTs);
+    expect(
+      await container
+          .read(sessionViewProvider.notifier)
+          .uploadChatImage(Uint8List.fromList([1, 2, 3])),
+      isNull,
+    );
+    final quotaNotice = container.read(noticeCenterProvider).first;
+    expect(quotaNotice.tone, NoticeTone.warning);
+    expect(quotaNotice.action, NoticeAction.openImageUploadSettings);
+    expect(quotaNotice.message, contains(formatLocalEpochDate(resetTs)));
+
+    api.cloudUploadError = CoreError.cloudDailyIpLimit(resetsAt: resetTs);
+    expect(
+      await container
+          .read(sessionViewProvider.notifier)
+          .uploadChatImage(Uint8List.fromList([1, 2, 3])),
+      isNull,
+    );
+    final ipNotice = container.read(noticeCenterProvider).first;
+    expect(ipNotice.tone, NoticeTone.warning);
+    expect(ipNotice.action, NoticeAction.openImageUploadSettings);
+    expect(
+      ipNotice.message,
+      lookupAppLocalizations(const Locale('en')).cloudImageErrorDailyIpLimit,
+    );
+
+    api.cloudUploadError = const CoreError.cloudContentBlocked();
+    expect(
+      await container
+          .read(sessionViewProvider.notifier)
+          .uploadChatImage(Uint8List.fromList([1, 2, 3])),
+      isNull,
+    );
+    final contentNotice = container.read(noticeCenterProvider).first;
+    expect(contentNotice.tone, NoticeTone.error);
+    expect(contentNotice.action, isNull);
+    expect(
+      contentNotice.message,
+      lookupAppLocalizations(const Locale('en')).cloudImageErrorContentBlocked,
+    );
+  });
+
+  test('uploadChatImage emits 85% low-quota warning once per (CDK, periodResetsAt) cycle', () async {
+    const total = 1000 * 1024 * 1024;
+    api.imageUploadSettings = const CoreImageUploadSettings(
+      mode: CoreImageUploadMode.flspeakCloud,
+      modeExplicit: true,
+      cloudCdk: 'FLS-2345-6789-ABCD-EFGH',
+    );
+    final core = _FakeCoreSession();
+    final container = ProviderContainer(
+      overrides: [
+        coreSessionProvider.overrideWithValue(core),
+        sessionViewProvider.overrideWith(
+          () => _ConnectedSessionController(
+            const SessionView(
+              state: CoreSessionState.connected(clientId: 1, channelId: 5),
+              chatScope: ChatScope.channel,
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // 80%: below threshold, no warning
+    api.cloudUploadStreamHandler = () async* {
+      yield const CoreImageTransferEvent.uploaded(
+        url: 'https://i.146514.xyz/202612/below.webp',
+        cloudQuota: CloudUploadQuotaView(
+          usedBytes: 800 * 1024 * 1024,
+          monthlyQuotaBytes: total,
+          periodResetsAt: 1900000000,
+          dailyIpUsed: 1,
+          dailyIpLimit: 5,
+          dailyIpResetsAt: 1899999999,
+        ),
+      );
+    };
+    expect(
+      await container
+          .read(sessionViewProvider.notifier)
+          .uploadChatImage(Uint8List.fromList([1, 2, 3])),
+      'https://i.146514.xyz/202612/below.webp',
+    );
+    expect(container.read(noticeCenterProvider), isEmpty);
+
+    // 85%: first crossing emits clickable warning
+    api.cloudUploadStreamHandler = () async* {
+      yield const CoreImageTransferEvent.uploaded(
+        url: 'https://i.146514.xyz/202612/warn1.webp',
+        cloudQuota: CloudUploadQuotaView(
+          usedBytes: 850 * 1024 * 1024,
+          monthlyQuotaBytes: total,
+          periodResetsAt: 1900000000,
+          dailyIpUsed: 1,
+          dailyIpLimit: 5,
+          dailyIpResetsAt: 1899999999,
+        ),
+      );
+    };
+    await container
+        .read(sessionViewProvider.notifier)
+        .uploadChatImage(Uint8List.fromList([1, 2, 3]));
+    final firstNotices = container.read(noticeCenterProvider);
+    expect(firstNotices, hasLength(1));
+    expect(firstNotices.first.tone, NoticeTone.warning);
+    expect(firstNotices.first.action, NoticeAction.openImageUploadSettings);
+    expect(firstNotices.first.message, contains('150.0 MiB'));
+
+    // 92% in the same cycle: deduplicated, no duplicate banner
+    api.cloudUploadStreamHandler = () async* {
+      yield const CoreImageTransferEvent.uploaded(
+        url: 'https://i.146514.xyz/202612/warn2.webp',
+        cloudQuota: CloudUploadQuotaView(
+          usedBytes: 920 * 1024 * 1024,
+          monthlyQuotaBytes: total,
+          periodResetsAt: 1900000000,
+          dailyIpUsed: 1,
+          dailyIpLimit: 5,
+          dailyIpResetsAt: 1899999999,
+        ),
+      );
+    };
+    await container
+        .read(sessionViewProvider.notifier)
+        .uploadChatImage(Uint8List.fromList([1, 2, 3]));
+    expect(container.read(noticeCenterProvider), hasLength(1));
+    expect(
+      container.read(noticeCenterProvider).first.id,
+      firstNotices.first.id,
+    );
+
+    // Next rolling cycle crossing 85% notifies again
+    api.cloudUploadStreamHandler = () async* {
+      yield const CoreImageTransferEvent.uploaded(
+        url: 'https://i.146514.xyz/202612/warn3.webp',
+        cloudQuota: CloudUploadQuotaView(
+          usedBytes: 900 * 1024 * 1024,
+          monthlyQuotaBytes: total,
+          periodResetsAt: 1902678400,
+          dailyIpUsed: 1,
+          dailyIpLimit: 5,
+          dailyIpResetsAt: 1902678000,
+        ),
+      );
+    };
+    await container
+        .read(sessionViewProvider.notifier)
+        .uploadChatImage(Uint8List.fromList([1, 2, 3]));
+    expect(
+      container.read(noticeCenterProvider).first.id,
+      greaterThan(firstNotices.first.id),
+    );
+    expect(
+      container.read(noticeCenterProvider).first.message,
+      contains('100.0 MiB'),
+    );
+  });
+
+  test('deriveCloudThumbnailUrl only rewrites valid paired cloud p_ URLs', () {
+    const paired =
+        'https://i.146514.xyz/202612/p_0123456789abcdef0123456789abcdef.webp';
+    const thumb =
+        'https://i.146514.xyz/202612/t_0123456789abcdef0123456789abcdef.webp';
+    expect(deriveCloudThumbnailUrl(paired), thumb);
+
+    const pairedUpperPng =
+        'https://i.146514.xyz/202612/p_0123456789ABCDEF0123456789ABCDEF.PNG';
+    expect(deriveCloudThumbnailUrl(pairedUpperPng), thumb);
+
+    const pairedUpperWebp =
+        'https://i.146514.xyz/202612/p_0123456789abcdef0123456789abcdef.WEBP';
+    expect(deriveCloudThumbnailUrl(pairedUpperWebp), thumb);
+
+    for (final raw in [
+      'https://i.146514.xyz/202612/0123456789abcdef0123456789abcdef.webp',
+      'https://i.146514.xyz/202612/t_0123456789abcdef0123456789abcdef.webp',
+      'https://i.146514.xyz/202612/P_0123456789abcdef0123456789abcdef.webp',
+      'https://i.146514.xyz/202612/p_0123456789abcdef0123456789abcdef.foo.webp',
+      'https://i.146514.xyz/202612/p_short.webp',
+      'https://i.146514.xyz/202612/extra/p_0123456789abcdef0123456789abcdef.webp',
+      'https://other.example.com/202612/p_0123456789abcdef0123456789abcdef.webp',
+      'https://i.146514.xyz/202612/p_0123456789abcdef0123456789abcdef.webp?v=1',
+      'http://i.146514.xyz/202612/p_0123456789abcdef0123456789abcdef.webp',
+      'tsfile://5/flspeak-images/p_0123456789abcdef0123456789abcdef.webp',
+    ]) {
+      expect(deriveCloudThumbnailUrl(raw), isNull, reason: raw);
+    }
   });
 }

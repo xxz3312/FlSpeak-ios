@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart'
@@ -26,9 +28,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flspeak/core/audio_selection.dart';
 import 'package:flspeak/core/hotkey_runtime.dart';
 import 'package:flspeak/core/hotkeys.dart';
+import 'package:flspeak/core/logging/log_export.dart';
 import 'package:flspeak/core/logging/logger.dart';
 import 'package:flspeak/core/models.dart';
 import 'package:flspeak/core/notices.dart';
+import 'package:flspeak/core/platform/file_export.dart';
 import 'package:flspeak/core/preferences.dart';
 import 'package:flspeak/core/providers.dart';
 import 'package:flspeak/core/update_check.dart';
@@ -2118,11 +2122,19 @@ void main() {
 
         final core = _Core();
         final session = _Session();
+        LogExporter exportBehavior = (_, _) async => LogExportStatus.exported;
+        final exportCalls = <(String, bool)>[];
+        Future<bool> fakeFileExport(String path, String name) async => true;
         final container = ProviderContainer(
           overrides: [
             coreSessionProvider.overrideWithValue(core),
             storePathProvider.overrideWithValue(storePath),
             cacheDirProvider.overrideWithValue(cacheDir),
+            fileExportProvider.overrideWithValue(fakeFileExport),
+            logExportProvider.overrideWithValue((dir, exporter) {
+              exportCalls.add((dir.path, identical(exporter, fakeFileExport)));
+              return exportBehavior(dir, exporter);
+            }),
             sessionViewProvider.overrideWith(() => session),
             preferencesStoreProvider.overrideWithValue(
               PreferencesStore.inMemory(
@@ -2172,9 +2184,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Two ListHeader sections and zero Tooltip widgets.
+        // Three ListHeader sections and zero Tooltip widgets.
         expect(
           find.widgetWithText(ListHeader, _zh.settingsStorageDirectories),
+          findsOneWidget,
+        );
+        expect(
+          find.widgetWithText(ListHeader, _zh.settingsStorageLogs),
           findsOneWidget,
         );
         expect(
@@ -2224,6 +2240,56 @@ void main() {
         expect(
           container.read(noticeCenterProvider).first.message,
           equals(_zh.commonCopied),
+        );
+
+        // Export logs delegates to logExportProvider + fileExportProvider across outcomes.
+        final exportLogsTile = find.byKey(
+          const ValueKey('settings-storage-export-logs'),
+        );
+        expect(exportLogsTile, findsOneWidget);
+        await tester.tap(exportLogsTile);
+        await tester.pumpAndSettle();
+        expect(exportCalls, equals([(logDir, true)]));
+        expect(
+          container.read(noticeCenterProvider).first.message,
+          equals(_zh.settingsLogsExported),
+        );
+        expect(
+          container.read(noticeCenterProvider).first.tone,
+          equals(NoticeTone.info),
+        );
+
+        exportBehavior = (_, _) async => LogExportStatus.empty;
+        await tester.tap(exportLogsTile);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(noticeCenterProvider).first.message,
+          equals(_zh.settingsExportLogsEmpty),
+        );
+        expect(
+          container.read(noticeCenterProvider).first.tone,
+          equals(NoticeTone.info),
+        );
+
+        final noticesBeforeCancel = container.read(noticeCenterProvider).length;
+        exportBehavior = (_, _) async => LogExportStatus.cancelled;
+        await tester.tap(exportLogsTile);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(noticeCenterProvider).length,
+          equals(noticesBeforeCancel),
+        );
+
+        exportBehavior = (_, _) async => throw StateError('export failed');
+        await tester.tap(exportLogsTile);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(noticeCenterProvider).first.message,
+          equals(_zh.settingsExportLogsFailed),
+        );
+        expect(
+          container.read(noticeCenterProvider).first.tone,
+          equals(NoticeTone.error),
         );
 
         // Clear cache executes immediately without confirmation modal.
@@ -2462,5 +2528,245 @@ void main() {
         }
       },
     );
+  }
+
+  testWidgets(
+    'show ServerQuery clients switch defaults off, toggles preference, has no subtitle, and exposes semanticLabel',
+    (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(_Core()),
+          sessionViewProvider.overrideWith(_Session.new),
+          updateProvider.overrideWith(_Update.new),
+          appVersionProvider.overrideWithValue('0.1.0'),
+          storePathProvider.overrideWithValue(
+            '/tmp/flspeak-sq/preferences.json',
+          ),
+          preferencesStoreProvider.overrideWithValue(
+            PreferencesStore.inMemory(
+              preferences: const SessionPreferences(
+                nickname: 'Test',
+                locale: 'zh',
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            locale: const Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) =>
+                PrismRootScope(brightness: Brightness.light, child: child!),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final tileFinder = find.byKey(
+        const ValueKey('settings-show-server-query-clients'),
+      );
+      await tester.ensureVisible(tileFinder);
+      expect(tileFinder, findsOneWidget);
+
+      final tile = tester.widget<SettingsTile>(tileFinder);
+      expect(tile.title, _zh.settingsShowServerQueryClients);
+      expect(tile.subtitle, isNull);
+
+      final switchFinder = find.descendant(
+        of: tileFinder,
+        matching: find.byType(Switch),
+      );
+      expect(switchFinder, findsOneWidget);
+      final toggle = tester.widget<Switch>(switchFinder);
+      expect(toggle.value, isFalse);
+      expect(toggle.semanticLabel, _zh.settingsShowServerQueryClients);
+      expect(
+        container.read(preferencesProvider).showServerQueryClients,
+        isFalse,
+      );
+
+      await tester.tap(tileFinder);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(preferencesProvider).showServerQueryClients,
+        isTrue,
+      );
+      expect(tester.widget<Switch>(switchFinder).value, isTrue);
+
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(preferencesProvider).showServerQueryClients,
+        isFalse,
+      );
+      expect(tester.widget<Switch>(switchFinder).value, isFalse);
+    },
+  );
+
+  testWidgets(
+    'audio device picker silently refreshes on open without showing loading when data is ready',
+    (tester) async {
+      final refreshCompleter = Completer<AudioDevicesView>();
+      final core = _QueuedAudioCore([
+        () async => const AudioDevicesView(
+          inputs: [
+            AudioDeviceView(id: 'mic-1', name: 'Built-in Mic', isDefault: true),
+          ],
+          outputs: [],
+        ),
+        () => refreshCompleter.future,
+      ]);
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          sessionViewProvider.overrideWith(_Session.new),
+          storePathProvider.overrideWithValue(
+            '/tmp/flspeak-audio-picker/preferences.json',
+          ),
+          preferencesStoreProvider.overrideWithValue(
+            PreferencesStore.inMemory(
+              preferences: const SessionPreferences(
+                nickname: 'Test',
+                locale: 'zh',
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            locale: const Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) =>
+                PrismRootScope(brightness: Brightness.light, child: child!),
+            home: const SettingsPage(
+              initialCategory: SettingsCategory.voice,
+              asDetail: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(core.listCalls, 1);
+
+      await tester.tap(
+        find.byKey(const ValueKey('settings-voice-input-device')),
+      );
+      await tester.pumpAndSettle();
+
+      // Silent refresh started while already-loaded device remains visible without loading indicator.
+      expect(core.listCalls, 2);
+      expect(find.text('Built-in Mic'), findsOneWidget);
+      expect(find.text(_zh.settingsAudioLoading), findsNothing);
+
+      refreshCompleter.complete(
+        const AudioDevicesView(
+          inputs: [
+            AudioDeviceView(id: 'mic-1', name: 'Built-in Mic', isDefault: true),
+            AudioDeviceView(id: 'mic-2', name: 'USB Headset', isDefault: false),
+          ],
+          outputs: [],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Built-in Mic'), findsOneWidget);
+      expect(find.text('USB Headset'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'audio device picker skips duplicate refresh when initial device load is still in progress',
+    (tester) async {
+      final initialCompleter = Completer<AudioDevicesView>();
+      final core = _QueuedAudioCore([() => initialCompleter.future]);
+      final container = ProviderContainer(
+        overrides: [
+          coreSessionProvider.overrideWithValue(core),
+          sessionViewProvider.overrideWith(_Session.new),
+          storePathProvider.overrideWithValue(
+            '/tmp/flspeak-audio-picker-loading/preferences.json',
+          ),
+          preferencesStoreProvider.overrideWithValue(
+            PreferencesStore.inMemory(
+              preferences: const SessionPreferences(
+                nickname: 'Test',
+                locale: 'zh',
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            locale: const Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) =>
+                PrismRootScope(brightness: Brightness.light, child: child!),
+            home: const SettingsPage(
+              initialCategory: SettingsCategory.voice,
+              asDetail: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(core.listCalls, 1);
+
+      await tester.tap(
+        find.byKey(const ValueKey('settings-voice-input-device')),
+      );
+      await tester.pump();
+
+      // Still loading from initial fetch: picker must not trigger a duplicate listAudioDevices call.
+      expect(core.listCalls, 1);
+      expect(find.text(_zh.settingsAudioLoading), findsOneWidget);
+
+      initialCompleter.complete(
+        const AudioDevicesView(
+          inputs: [
+            AudioDeviceView(id: 'mic-1', name: 'Built-in Mic', isDefault: true),
+          ],
+          outputs: [],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(core.listCalls, 1);
+      expect(find.text('Built-in Mic'), findsOneWidget);
+    },
+  );
+}
+
+class _QueuedAudioCore extends Fake implements CoreSession {
+  _QueuedAudioCore(this._handlers);
+
+  final List<Future<AudioDevicesView> Function()> _handlers;
+  int listCalls = 0;
+
+  @override
+  Future<AudioDevicesView> listAudioDevices() {
+    final index = listCalls++;
+    return _handlers[index < _handlers.length ? index : _handlers.length - 1]();
   }
 }

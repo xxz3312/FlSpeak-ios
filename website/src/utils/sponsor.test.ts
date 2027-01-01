@@ -7,6 +7,7 @@ import {
   hasDirectPlanLinks,
   resolvePlanCheckoutUrl,
 } from '../config/cloudHost.ts';
+import { parseLangFromLocation, parseLocaleParam } from '../hooks/useI18n.ts';
 import { parseHashRoute } from '../hooks/useUrlState.ts';
 import {
   claimOrderCode,
@@ -40,6 +41,21 @@ test('parseHashRoute resolves sponsor and cloud routes accurately', () => {
     targetVersion: null,
     anchor: null,
   });
+});
+
+test('parseLocaleParam and parseLangFromLocation resolve zh and en query overrides', () => {
+  assert.equal(parseLocaleParam('zh'), 'zh');
+  assert.equal(parseLocaleParam('zh-CN'), 'zh');
+  assert.equal(parseLocaleParam('en'), 'en');
+  assert.equal(parseLocaleParam('en-US'), 'en');
+  assert.equal(parseLocaleParam('fr'), null);
+  assert.equal(parseLocaleParam(''), null);
+
+  assert.equal(parseLangFromLocation('?lang=en', '#/sponsor'), 'en');
+  assert.equal(parseLangFromLocation('?lang=zh', '#/sponsor'), 'zh');
+  assert.equal(parseLangFromLocation('', '#/sponsor?lang=en'), 'en');
+  assert.equal(parseLangFromLocation('?lang=zh', '#/sponsor?lang=en'), 'zh');
+  assert.equal(parseLangFromLocation('', '#/sponsor'), null);
 });
 
 test('cloudHost config defines API base, three tiers, and clean checkout fallback', () => {

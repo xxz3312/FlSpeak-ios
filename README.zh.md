@@ -72,7 +72,7 @@ _上游 FlSpeak 界面预览（非 iOS 实机截图）_
 
 ## 参与贡献
 
-万事起头，不妨就从这里开始。完整流程与提交规范请查看 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。
+万事起头，不妨就从这里开始。完整流程与提交规范请查看 [CONTRIBUTING.zh.md](.github/CONTRIBUTING.zh.md)。
 
 ## 社区
 

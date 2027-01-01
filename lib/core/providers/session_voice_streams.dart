@@ -299,6 +299,14 @@ mixin _SessionVoiceStreamsMixin on _SessionControllerBase {
   Future<void> cancelIdentityUpgrade() async {
     try {
       await ref.read(coreSessionProvider).cancelIdentityUpgrade();
+      if (ref.mounted &&
+          (state.identityUpgradeTarget != null ||
+              state.identityUpgradeIdentityId != null)) {
+        state = state.copyWith(
+          identityUpgradeTarget: null,
+          identityUpgradeIdentityId: null,
+        );
+      }
     } on CoreError catch (error) {
       _notifyCoreError(error);
     }
@@ -314,6 +322,10 @@ mixin _SessionVoiceStreamsMixin on _SessionControllerBase {
   /// 加入指定成员正在共享的屏幕流并准备 WebRTC 观看会话。
   Future<bool> watchStream(StreamView stream) async {
     if (!state.connected) return false;
+    if (!state.screenShareSupported) {
+      _notifyScreenShareUnsupported();
+      return false;
+    }
     final previousId = state.watchingStreamId;
     if (previousId != null && previousId != stream.id) {
       try {
@@ -405,6 +417,10 @@ mixin _SessionVoiceStreamsMixin on _SessionControllerBase {
     bool audio = false,
   }) async {
     if (!state.connected) return false;
+    if (!state.screenShareSupported) {
+      _notifyScreenShareUnsupported();
+      return false;
+    }
     try {
       return await ref
           .read(streamPublisherProvider.notifier)

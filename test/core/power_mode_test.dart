@@ -147,6 +147,10 @@ class _PowerCoreSession extends Fake implements CoreSession {
   Future<List<ServerIconView>> listServerIcons() async => const [];
 
   @override
+  Future<IdentityListView> listIdentities() async =>
+      const IdentityListView(activeIdentityId: '', identities: []);
+
+  @override
   Future<AudioDevicesView> listAudioDevices() async =>
       const AudioDevicesView(inputs: [], outputs: []);
 
@@ -981,7 +985,11 @@ void main() {
         final session = container.read(sessionViewProvider.notifier);
         events.add(
           const CoreEvent.state(
-            state: CoreSessionState.connected(clientId: 1, channelId: 5),
+            state: CoreSessionState.connected(
+              clientId: 1,
+              channelId: 5,
+              screenShareSupported: true,
+            ),
           ),
         );
         async.flushMicrotasks();

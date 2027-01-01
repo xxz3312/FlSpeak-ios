@@ -82,6 +82,16 @@ Future<bool> showScreenSharePickerAndStart(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  final view = ref.read(sessionViewProvider);
+  if (!view.connected) {
+    return false;
+  }
+  if (!view.screenShareSupported) {
+    ref
+        .read(noticeCenterProvider.notifier)
+        .showCode(NoticeCode.screenShareUnsupported, tone: NoticeTone.info);
+    return false;
+  }
   final l10n = AppLocalizations.of(context);
   if (ref.read(androidSessionServiceProvider).isSupported) {
     final prefs = ref.read(preferencesProvider);

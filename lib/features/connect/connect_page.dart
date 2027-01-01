@@ -4,8 +4,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart'
     hide
         ButtonStyle,
@@ -25,6 +23,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/identity/identity.dart';
 import '../../core/notices.dart';
+import '../../core/platform/android_app_lifecycle.dart';
 import '../../core/preferences.dart';
 import '../../core/providers.dart';
 import '../../l10n/app_localizations.dart';
@@ -35,6 +34,7 @@ import '../../widgets/avatar_dialog.dart';
 import '../../widgets/compact_navigation_shell.dart';
 import '../../widgets/prism.dart' hide Divider;
 import '../../widgets/scaffold/scaffold.dart';
+import '../workspace/workspace_page.dart' show WorkspaceIdentityBanner;
 import 'widgets/add_server_dialog.dart';
 import 'widgets/connect_auth_dialog.dart';
 import 'widgets/connect_greeting.dart';
@@ -72,6 +72,17 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
     }
   }
 
+  void _setPendingServerId(String? id) {
+    if (_pendingServerId == id) {
+      return;
+    }
+    if (!mounted) {
+      _pendingServerId = id;
+      return;
+    }
+    setState(() => _pendingServerId = id);
+  }
+
   Future<void> _connect(ServerProfileView profile) async {
     if (!mounted || _pendingServerId != null) {
       return;
@@ -85,13 +96,19 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
       return;
     }
 
-    _pendingServerId = profile.id;
-    final ok = await connectWithAuthPrompts(
-      context: context,
-      ref: ref,
-      profile: profile,
-      nickname: ref.read(activeIdentityProvider).nickname,
-    );
+    _setPendingServerId(profile.id);
+    final bool ok;
+    try {
+      ok = await connectWithAuthPrompts(
+        context: context,
+        ref: ref,
+        profile: profile,
+        nickname: resolveNicknameForServer(ref, profile),
+      );
+    } catch (_) {
+      _setPendingServerId(null);
+      rethrow;
+    }
     if (!mounted) {
       return;
     }
@@ -99,7 +116,7 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
     final next = ref.read(sessionViewProvider);
     if (next.connected && next.activeServerId == profile.id) {
       if (_pendingServerId == profile.id) {
-        _pendingServerId = null;
+        _setPendingServerId(null);
         ref
             .read(preferencesProvider.notifier)
             .markConnected(profile.id, DateTime.now());
@@ -109,7 +126,7 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
     }
     if (!ok ||
         (next.activeServerId != null && next.activeServerId != profile.id)) {
-      _pendingServerId = null;
+      _setPendingServerId(null);
     }
   }
 
@@ -127,7 +144,10 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
   Future<void> _openAvatar() async {
     final view = ref.read(sessionViewProvider);
     final self = view.selfClient;
-    if (!view.connected || self == null || self.uid.isEmpty) {
+    if (!view.connected ||
+        view.connectedIdentityId != view.activeIdentityId ||
+        self == null ||
+        self.uid.isEmpty) {
       ref
           .read(noticeCenterProvider.notifier)
           .show(
@@ -157,6 +177,8 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
       :activeServerId,
       :sessionBusy,
       :secretsLocked,
+      :identityStoreLocked,
+      :identityUpgradeTarget,
     ) = ref.watch(
       sessionViewProvider.select(
         (view) => (
@@ -167,6 +189,8 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
           activeServerId: view.activeServerId,
           sessionBusy: view.busy,
           secretsLocked: view.secretsLocked,
+          identityStoreLocked: view.identityStoreLocked,
+          identityUpgradeTarget: view.identityUpgradeTarget,
         ),
       ),
     );
@@ -207,7 +231,7 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
           return;
         }
         if (next.connected && next.activeServerId == pending) {
-          _pendingServerId = null;
+          _setPendingServerId(null);
           ref
               .read(preferencesProvider.notifier)
               .markConnected(pending, DateTime.now());
@@ -224,7 +248,7 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                 next.activeServerId != null &&
                 next.activeServerId != pending)) {
           // 只有明确的失败/换目标才放掉连接中状态；busy 结束不等于连上。
-          _pendingServerId = null;
+          _setPendingServerId(null);
         }
       },
     );
@@ -282,7 +306,6 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
           )
         : IdentityStrip(
             nickname: nickname,
-            serverCount: servers.length,
             onManage: _openIdentity,
             avatarBytes: avatarBytes,
             onAvatarTap: _openAvatar,
@@ -293,13 +316,16 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
 
     final bottomDockInset = CompactBottomInsetScope.of(context);
     final inCompactTabs = CompactRootTabScope.maybeOf(context)?.active ?? false;
+    final showAppBar = desktop || !inCompactTabs;
     final body = Builder(
       builder: (context) {
         final safePadding = MediaQuery.paddingOf(context);
-        return SingleChildScrollView(
+        final scrollView = SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             horizontal + safePadding.left,
-            context.appBarInset + (wide ? 24.0 : 16.0),
+            showAppBar
+                ? context.appBarInset + (wide ? 24.0 : 16.0)
+                : safePadding.top + 24.0,
             horizontal + safePadding.right,
             32.0 + bottomDockInset + safePadding.bottom,
           ),
@@ -315,6 +341,27 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               intro,
+                              if (identityUpgradeTarget != null) ...[
+                                const SizedBox(height: 20),
+                                WorkspaceIdentityBanner(
+                                  key: const ValueKey(
+                                    'connect-identity-upgrade-banner',
+                                  ),
+                                  target: identityUpgradeTarget,
+                                  margin: EdgeInsets.zero,
+                                  onCancel: ref
+                                      .read(sessionViewProvider.notifier)
+                                      .cancelIdentityUpgrade,
+                                ),
+                              ],
+                              if (identityStoreLocked) ...[
+                                const SizedBox(height: 20),
+                                const IdentityStoreLockedBanner(
+                                  key: ValueKey(
+                                    'connect-identity-store-locked-banner',
+                                  ),
+                                ),
+                              ],
                               if (secretsLocked) ...[
                                 const SizedBox(height: 20),
                                 const SecretsLockedBanner(),
@@ -332,6 +379,27 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         intro,
+                        if (identityUpgradeTarget != null) ...[
+                          const SizedBox(height: 16),
+                          WorkspaceIdentityBanner(
+                            key: const ValueKey(
+                              'connect-identity-upgrade-banner',
+                            ),
+                            target: identityUpgradeTarget,
+                            margin: EdgeInsets.zero,
+                            onCancel: ref
+                                .read(sessionViewProvider.notifier)
+                                .cancelIdentityUpgrade,
+                          ),
+                        ],
+                        if (identityStoreLocked) ...[
+                          const SizedBox(height: 16),
+                          const IdentityStoreLockedBanner(
+                            key: ValueKey(
+                              'connect-identity-store-locked-banner',
+                            ),
+                          ),
+                        ],
                         if (secretsLocked) ...[
                           const SizedBox(height: 16),
                           const SecretsLockedBanner(),
@@ -345,39 +413,68 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
             ),
           ),
         );
+        if (showAppBar) {
+          return scrollView;
+        }
+        return Stack(
+          children: [
+            Positioned(
+              left: 0,
+              top: 0,
+              right: 0,
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+              child: scrollView,
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: RepaintBoundary(
+                child: FloatingHeader(
+                  backgroundColor: context.pageColor,
+                  fadeStart: 1.0,
+                  overhang: 16.0,
+                  child: SizedBox(height: safePadding.top),
+                ),
+              ),
+            ),
+          ],
+        );
       },
     );
 
     final pageScaffold = SurfaceScope(
       level: SurfaceLevel.page,
-      child: Scaffold(
-        backgroundColor: context.pageColor,
-        title: desktop ? l10n.homeTitle : l10n.appName,
-        actions: [
-          if (connected && (desktop || !inCompactTabs))
-            ElasticPress(
-              child: AppBarActionButton(
-                data: IconButtonData(
-                  glyph: Glyphs.chevronForward,
-                  onPressed: () => context.go(AppRoutes.workspace),
-                ),
-                icon: Semantics(
-                  label: l10n.workspaceReturn,
-                  child: const GlyphIcon(Glyphs.chevronForward),
-                ),
-              ),
-            ),
-          if (!desktop && !inCompactTabs)
-            IconButton(
-              onPressed: () => context.push(AppRoutes.settings),
-              icon: Icon(
-                Icons.settings_outlined,
-                semanticLabel: l10n.settingsTitle,
-              ),
-            ),
-        ],
-        body: body,
-      ),
+      child: showAppBar
+          ? Scaffold(
+              backgroundColor: context.pageColor,
+              title: l10n.homeTitle,
+              actions: [
+                if (connected)
+                  ElasticPress(
+                    child: AppBarActionButton(
+                      data: IconButtonData(
+                        glyph: Glyphs.chevronForward,
+                        onPressed: () => context.go(AppRoutes.workspace),
+                      ),
+                      icon: Semantics(
+                        label: l10n.workspaceReturn,
+                        child: const GlyphIcon(Glyphs.chevronForward),
+                      ),
+                    ),
+                  ),
+                if (!desktop)
+                  IconButton(
+                    onPressed: () => context.push(AppRoutes.settings),
+                    icon: Icon(
+                      Icons.settings_outlined,
+                      semanticLabel: l10n.settingsTitle,
+                    ),
+                  ),
+              ],
+              body: body,
+            )
+          : body,
     );
 
     final tabScope = CompactRootTabScope.maybeOf(context);
@@ -385,8 +482,7 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
     if (!isActiveTab) {
       _lastBackPressedAt = null;
     }
-    final isAndroid =
-        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final isAndroid = isAndroidPlatform();
     final hasRouteBack =
         (GoRouter.maybeOf(context)?.canPop() ?? false) ||
         Navigator.of(context).canPop();

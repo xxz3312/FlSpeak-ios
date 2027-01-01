@@ -16,10 +16,19 @@ tracing.workspace = true
 tsclient-rs.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
+async-trait.workspace = true
 hickory-resolver.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 hickory-resolver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tsclient-rs = { workspace = true, features = ["open-protocol"] }
+
+[[example]]
+name = "server_probe"
+test = true
 
 [lints]
 workspace = true

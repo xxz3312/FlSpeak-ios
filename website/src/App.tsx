@@ -16,7 +16,8 @@ import { detectDevice } from './utils/detectDevice';
 
 export const App: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
-  const { locale, toggleLocale, t, formatDate, formatRelativeTime } = useI18n();
+  const { locale, setLocale, toggleLocale, t, formatDate, formatRelativeTime } =
+    useI18n();
   const { manifest, classifiedAssets, changelogVersions } =
     useReleaseData(locale);
 
@@ -61,6 +62,7 @@ export const App: React.FC = () => {
     onPlatformParam: handlePlatformParam,
     onArchParam: handleArchParam,
     onQueryParam: handleQueryParam,
+    onLangParam: setLocale,
     onVersionHash: handleVersionHash,
     onViewChange: handleViewChange,
   });

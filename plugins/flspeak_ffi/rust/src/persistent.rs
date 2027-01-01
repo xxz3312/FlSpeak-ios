@@ -613,6 +613,7 @@ fn apply_event_to_headless(event: SessionEvent) -> bool {
         SessionEvent::State {
             state,
             connection_epoch,
+            ..
         } => {
             let mut guard = write_headless();
             if connection_epoch < guard.connection_epoch {
@@ -969,6 +970,7 @@ mod tests {
             state: SessionState::Connected {
                 client_id: 3,
                 channel_id: 12,
+                screen_share_supported: false,
             },
             active_server_id: Some("ts.example.com:9987".into()),
             servers: vec![test_server(
@@ -1028,6 +1030,7 @@ mod tests {
         connected.state = SessionState::Connected {
             client_id: 3,
             channel_id: 13,
+            screen_share_supported: false,
         };
         let away: serde_json::Value = serde_json::from_str(
             &build_headless_tray_snapshot_json_with(&connected, None, "zh-CN"),

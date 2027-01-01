@@ -2,6 +2,7 @@ part of 'settings_page.dart';
 
 mixin _SettingsStorageSubpageMixin on _SettingsPageStateBase {
   bool _clearingCache = false;
+  bool _exportingLogs = false;
 
   Future<void> _copyDirectoryPath(AppLocalizations l10n, String path) async {
     await Clipboard.setData(ClipboardData(text: path));
@@ -9,6 +10,37 @@ mixin _SettingsStorageSubpageMixin on _SettingsPageStateBase {
     ref
         .read(noticeCenterProvider.notifier)
         .show(l10n.commonCopied, tone: NoticeTone.info);
+  }
+
+  Future<void> _exportLogs(AppLocalizations l10n, String logDirPath) async {
+    if (_exportingLogs) return;
+    _exportingLogs = true;
+    try {
+      final status = await ref.read(logExportProvider)(
+        Directory(logDirPath),
+        ref.read(fileExportProvider),
+      );
+      if (!mounted) return;
+      switch (status) {
+        case LogExportStatus.exported:
+          ref
+              .read(noticeCenterProvider.notifier)
+              .show(l10n.settingsLogsExported, tone: NoticeTone.info);
+        case LogExportStatus.empty:
+          ref
+              .read(noticeCenterProvider.notifier)
+              .show(l10n.settingsExportLogsEmpty, tone: NoticeTone.info);
+        case LogExportStatus.cancelled:
+          break;
+      }
+    } on Object {
+      if (!mounted) return;
+      ref
+          .read(noticeCenterProvider.notifier)
+          .show(l10n.settingsExportLogsFailed);
+    } finally {
+      _exportingLogs = false;
+    }
   }
 
   Future<void> _clearMediaCache() async {
@@ -112,6 +144,17 @@ mixin _SettingsStorageSubpageMixin on _SettingsPageStateBase {
               icon: Icons.description_outlined,
               title: l10n.settingsStorageLogDir,
               path: logDir,
+            ),
+          ],
+        ),
+        generateSection(
+          title: l10n.settingsStorageLogs,
+          items: [
+            SettingsTile(
+              key: const ValueKey('settings-storage-export-logs'),
+              icon: Icons.download_outlined,
+              title: l10n.settingsExportLogs,
+              onTap: () => unawaited(_exportLogs(l10n, logDir)),
             ),
           ],
         ),

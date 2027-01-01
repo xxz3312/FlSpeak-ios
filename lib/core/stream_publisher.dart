@@ -12,6 +12,7 @@ import 'notices.dart';
 import 'power_mode.dart';
 import 'preferences.dart';
 import 'providers.dart';
+import 'stream_quality_stats.dart';
 import 'webrtc_bindings.dart';
 import 'webrtc_sdp.dart';
 
@@ -55,7 +56,6 @@ class StreamPublisherState {
     this.resolution = ScreenShareResolutionPreset.p720,
     this.frameRate = ScreenShareFrameRatePreset.fps30,
     this.hasAudio = false,
-    this.isAudioMuted = false,
     this.isAudioEnded = false,
     this.isStarting = false,
     this.isSharing = false,
@@ -71,7 +71,6 @@ class StreamPublisherState {
   final ScreenShareResolutionPreset resolution;
   final ScreenShareFrameRatePreset frameRate;
   final bool hasAudio;
-  final bool isAudioMuted;
   final bool isAudioEnded;
   final bool isStarting;
   final bool isSharing;
@@ -94,7 +93,6 @@ class StreamPublisherState {
     ScreenShareResolutionPreset? resolution,
     ScreenShareFrameRatePreset? frameRate,
     bool? hasAudio,
-    bool? isAudioMuted,
     bool? isAudioEnded,
     bool? isStarting,
     bool? isSharing,
@@ -111,7 +109,6 @@ class StreamPublisherState {
       resolution: resolution ?? this.resolution,
       frameRate: frameRate ?? this.frameRate,
       hasAudio: hasAudio ?? this.hasAudio,
-      isAudioMuted: isAudioMuted ?? this.isAudioMuted,
       isAudioEnded: isAudioEnded ?? this.isAudioEnded,
       isStarting: isStarting ?? this.isStarting,
       isSharing: isSharing ?? this.isSharing,
@@ -146,10 +143,13 @@ double computeScaleResolutionDownBy({
   final portrait = sourceHeight > sourceWidth;
   final targetWidth = portrait ? resolution.height : resolution.width;
   final targetHeight = portrait ? resolution.width : resolution.height;
+  if (sourceWidth <= targetWidth && sourceHeight <= targetHeight) {
+    return 1.0;
+  }
   final widthRatio = sourceWidth / targetWidth;
   final heightRatio = sourceHeight / targetHeight;
   final scale = widthRatio > heightRatio ? widthRatio : heightRatio;
-  return scale > 1.01 ? scale : 1.0;
+  return scale > 1.0 ? scale : 1.0;
 }
 
 void _logIgnoredPublisherError(String operation, Object error) {
@@ -198,6 +198,60 @@ bool _looksLikeUserDenial(String text) {
       lower.contains('cancel');
 }
 
+void _logNativeCapturePipeline(MediaStreamTrack track, SourceType sourceType) {
+  Map<String, dynamic> settings;
+  try {
+    settings = track.getSettings();
+  } catch (e) {
+    _logIgnoredPublisherError('read_video_track_settings', e);
+    return;
+  }
+  final capturePath = settings['hdrCapturePath'];
+  if (capturePath is! String || capturePath.isEmpty) {
+    return;
+  }
+  final fields = <String, dynamic>{
+    'source_type': sourceType == SourceType.Window ? 'window' : 'screen',
+    'capture_path': capturePath,
+  };
+  final colorSpace = settings['hdrColorSpace'];
+  if (colorSpace is num) {
+    fields['color_space'] = colorSpace.toInt();
+  }
+  final sdrWhiteLevel = settings['hdrSdrWhiteLevel'];
+  if (sdrWhiteLevel is num && sdrWhiteLevel > 0) {
+    fields['sdr_white_level'] = sdrWhiteLevel.toInt();
+  }
+  final borderless = settings['hdrBorderless'];
+  if (borderless is bool) {
+    fields['borderless'] = borderless;
+  }
+  final reason = settings['hdrCaptureReason'];
+  if (reason is String && reason.isNotEmpty) {
+    fields['reason'] = reason;
+  }
+  final error = settings['hdrCaptureError'];
+  final hasError = error is String && error.isNotEmpty;
+  if (hasError) {
+    fields['error'] = error;
+  }
+  if (capturePath == 'default_fallback' ||
+      capturePath == 'default_probe_failed' ||
+      hasError) {
+    logWarn(
+      'Screen capture HDR pipeline degraded or fell back',
+      target: 'stream',
+      fields: fields,
+    );
+  } else {
+    logInfo(
+      'Screen capture pipeline selected',
+      target: 'stream',
+      fields: fields,
+    );
+  }
+}
+
 /// Manages local desktop media capture and 1-to-N viewer `RTCPeerConnection`s
 /// for TS6 screen sharing.
 
@@ -217,6 +271,9 @@ abstract class _StreamPublisherControllerBase
   int _lastKnownSourceHeight = 0;
   bool _androidMediaProjectionUpgraded = false;
   Future<bool> Function(bool active)? _androidMediaProjectionHandler;
+
+  bool get _hasKnownSourceDimensions =>
+      _lastKnownSourceWidth > 0 && _lastKnownSourceHeight > 0;
 
   bool _isCurrentGeneration(int generation) => _generation == generation;
 }
@@ -247,11 +304,16 @@ class StreamPublisherController extends _StreamPublisherControllerBase
   void _syncPreviewTexture() {
     final renderer = _previewRenderer;
     if (renderer == null || kIsWeb) return;
+    // Desktop and Android flutter_webrtc getDisplayMedia tracks do not populate
+    // getSettings() width/height. Attach the local renderer briefly until the
+    // first frame reports real capture dimensions so sender downscaling (and
+    // H.264 Level 4.1 compliance on Retina displays) works while collapsed.
+    final needsDimensionProbe = !_hasKnownSourceDimensions;
     final shouldAttach =
         state.isActive &&
-        state.isPreviewExpanded &&
         !_backgroundPreviewSuspended &&
-        _localStream != null;
+        _localStream != null &&
+        (state.isPreviewExpanded || needsDimensionProbe);
     if (!shouldAttach) {
       if (renderer.srcObject != null) {
         try {
@@ -270,6 +332,19 @@ class StreamPublisherController extends _StreamPublisherControllerBase
       } catch (e) {
         // Ignore if native renderer cannot attach during teardown.
         _logIgnoredPublisherError('attach_preview_renderer', e);
+      }
+      if (needsDimensionProbe &&
+          renderer.videoWidth > 0 &&
+          renderer.videoHeight > 0) {
+        _lastKnownSourceWidth = renderer.videoWidth;
+        _lastKnownSourceHeight = renderer.videoHeight;
+        if (!state.isPreviewExpanded || _backgroundPreviewSuspended) {
+          try {
+            renderer.srcObject = null;
+          } catch (e) {
+            _logIgnoredPublisherError('detach_preview_renderer', e);
+          }
+        }
       }
     }
   }
@@ -451,6 +526,12 @@ class StreamPublisherController extends _StreamPublisherControllerBase
 
       _localStream = stream;
       final videoTrack = videoTracks.first;
+      _logNativeCapturePipeline(videoTrack, effectiveSourceType);
+      final trackDimensions = _readVideoTrackDimensions(videoTrack);
+      if (trackDimensions != null) {
+        _lastKnownSourceWidth = trackDimensions.$1;
+        _lastKnownSourceHeight = trackDimensions.$2;
+      }
 
       // Apply ideal capture constraints if the platform supports it.
       try {
@@ -515,15 +596,23 @@ class StreamPublisherController extends _StreamPublisherControllerBase
         final width = renderer.videoWidth;
         final height = renderer.videoHeight;
         if (width > 0 && height > 0) {
+          final wasProbing = !_hasKnownSourceDimensions;
           _lastKnownSourceWidth = width;
           _lastKnownSourceHeight = height;
+          if (wasProbing) {
+            logDebug(
+              'Probed screen share source dimensions',
+              target: 'stream',
+              fields: <String, dynamic>{'width': width, 'height': height},
+            );
+          }
+          _syncPreviewTexture();
         }
         unawaited(_reapplyAllViewerVideoSenderParameters(currentGeneration));
       };
 
       state = state.copyWith(
         hasAudio: hasAudioTrack,
-        isAudioMuted: false,
         isAudioEnded: false,
         isStarting: true,
         isSharing: true,
@@ -564,12 +653,20 @@ class StreamPublisherController extends _StreamPublisherControllerBase
       return true;
     } catch (e, st) {
       if (!failureLogged) {
-        logError(
-          'Screen share start failed',
-          target: 'stream',
-          error: e,
-          stackTrace: st,
-        );
+        if (e is CoreError_ScreenShareUnsupported) {
+          logWarn(
+            'Screen share rejected: server does not support screen sharing',
+            target: 'stream',
+            fields: <String, dynamic>{'code': 'screen_share_unsupported'},
+          );
+        } else {
+          logError(
+            'Screen share start failed',
+            target: 'stream',
+            error: e,
+            stackTrace: st,
+          );
+        }
       }
       if (_isCurrentGeneration(currentGeneration)) {
         await _disposeAllResources();
@@ -602,25 +699,6 @@ class StreamPublisherController extends _StreamPublisherControllerBase
       // Ignore host cleanup errors during teardown.
       _logIgnoredPublisherError('stop_host_audio_capture', e);
     }
-  }
-
-  /// Mutes or unmutes the local shared audio track mid-stream without
-  /// renegotiating or calling `setupstream` again.
-  void setAudioMuted(bool muted) {
-    if (!state.isActive || !state.hasAudio || state.isAudioEnded) return;
-    if (state.isAudioMuted == muted) return;
-    final audioTracks = _localStream?.getAudioTracks();
-    if (audioTracks != null) {
-      for (final track in audioTracks) {
-        track.enabled = !muted;
-      }
-    }
-    state = state.copyWith(isAudioMuted: muted);
-  }
-
-  /// Toggles local mute on the shared screen audio track.
-  void toggleAudioMute() {
-    setAudioMuted(!state.isAudioMuted);
   }
 
   /// Handles `CoreEvent_ScreenSharePublished` from the Rust session actor.
@@ -733,6 +811,7 @@ class StreamPublisherController extends _StreamPublisherControllerBase
     _viewerSessions.clear();
     for (final session in sessions) {
       _clearViewerNegotiationTimer(session);
+      _clearViewerDiagnosticsTimer(session);
       session.pendingLocalCandidates.clear();
       session.pendingRemoteCandidates.clear();
     }

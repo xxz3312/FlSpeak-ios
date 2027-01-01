@@ -407,18 +407,20 @@ class WorkspaceIdentityBanner extends StatelessWidget {
   const WorkspaceIdentityBanner({
     required this.target,
     required this.onCancel,
+    this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 8),
     super.key,
   });
 
   final int target;
   final VoidCallback onCancel;
+  final EdgeInsetsGeometry margin;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final scheme = context.scheme;
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      margin: margin,
       padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
       decoration: ShapeDecoration(
         color: scheme.secondaryContainer,
@@ -441,7 +443,11 @@ class WorkspaceIdentityBanner extends StatelessWidget {
               ),
             ),
           ),
-          TextButton(onPressed: onCancel, child: Text(l10n.identityCancel)),
+          TextButton(
+            key: const ValueKey('identity-upgrade-cancel'),
+            onPressed: onCancel,
+            child: Text(l10n.identityCancel),
+          ),
         ],
       ),
     );

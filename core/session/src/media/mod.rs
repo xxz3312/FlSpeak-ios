@@ -11,9 +11,13 @@ mod self_avatar;
 pub use avatars::MAX_AVATAR_BYTES;
 pub use cache::configure_cache_root;
 pub use cloud_image::{
-    CLOUD_API_ORIGIN, CLOUD_MAX_EDGE_PX, CLOUD_MAX_IMAGE_BYTES, CLOUD_PUBLIC_ORIGIN,
-    CLOUD_WEBP_QUALITY, CloudImageUploader, CloudQuotaStatus, check_cloud_image_quota,
-    prepare_cloud_image, upload_cloud_image, upload_cloud_image_with_progress,
+    CLOUD_API_ORIGIN, CLOUD_LONG_IMAGE_ASPECT_RATIO, CLOUD_LONG_IMAGE_MAX_PIXELS,
+    CLOUD_LONG_IMAGE_MAX_SHORT_EDGE_PX, CLOUD_MAX_EDGE_PX, CLOUD_MAX_IMAGE_BYTES,
+    CLOUD_MAX_THUMB_BYTES, CLOUD_PUBLIC_ORIGIN, CLOUD_THUMB_MAX_EDGE_PX, CLOUD_THUMB_WEBP_QUALITY,
+    CLOUD_WEBP_QUALITY, CloudImageUploader, CloudQuotaStatus, CloudUploadQuotaSnapshot,
+    CloudUploadResult, PreparedCloudImage, check_cloud_image_quota, derive_cloud_thumbnail_url,
+    prepare_cloud_image, prepare_cloud_image_with_thumb, upload_cloud_image,
+    upload_cloud_image_result_with_progress, upload_cloud_image_with_progress,
     validate_cloud_public_url,
 };
 pub use image_upload::{
@@ -22,7 +26,7 @@ pub use image_upload::{
 };
 pub use images::{
     FetchImageOptions, ImageError, MAX_IMAGE_BYTES, fetch_image, fetch_image_with_options,
-    fetch_image_with_progress,
+    fetch_image_with_progress, load_cached_image,
 };
 pub use progress::ProgressCallback;
 
@@ -39,6 +43,7 @@ pub(crate) use images::{
     clear_remote_image_cache, shrink_idle_on_deep_sleep as shrink_remote_images_on_deep_sleep,
 };
 pub(crate) use progress::{ProgressThrottle, chunked_upload_body};
+pub(crate) use self_avatar::migrate_legacy as migrate_legacy_self_avatar;
 
 #[cfg(test)]
 pub(crate) use avatars::{load_hit as load_avatar_hit, save as save_avatar};

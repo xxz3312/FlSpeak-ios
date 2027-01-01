@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flspeak_ffi/flspeak_ffi.dart';
-import 'package:material_ui/material_ui.dart' hide IconButton, TextButton;
+import 'package:material_ui/material_ui.dart'
+    hide FilledButton, IconButton, TextButton;
 import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,7 +19,7 @@ import 'package:flspeak/features/workspace/widgets/message_content.dart';
 import 'package:flspeak/l10n/app_localizations.dart';
 import 'package:flspeak/localization.dart';
 import 'package:flspeak/widgets/prism.dart'
-    show IconButton, PrismRootScope, TextButton;
+    show FilledButton, IconButton, PrismRootScope, TextButton;
 import 'package:flspeak/widgets/progress_ring.dart';
 import 'package:flspeak/widgets/remote_image.dart';
 
@@ -31,13 +32,31 @@ final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNIcznzHwAFAAJ2x7r4FgAAAABJRU5ErkJggg==',
 );
 
+final _tallPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAoAAABGCAIAAAB6ypL9AAAAH0lEQVR4nGNowAsYRqVHpUelR6VHpUelR6VHpaknDQA/Rxo9dUgbEwAAAABJRU5ErkJggg==',
+);
+
+final _widePng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAHgAAAAKCAIAAADw7A1PAAAANElEQVR4nO3OMQEAAAiAMKIb3RZy4BKMeSewAxXYgQrsQAV2oAI7UIEdqMAOVGAHKrADFQtd5AhqwoDESwAAAABJRU5ErkJggg==',
+);
+
 class _Api extends FakeRustLibApi {
   final requests = <String>[];
   final calls =
       <({String url, bool allowUntrusted, bool bypassNegativeCache})>[];
+  final cacheLookups = <String>[];
+  final cachedImages = <String, Uint8List>{};
   final gatedUrls = <String>{};
   bool fail = false;
   Stream<CoreImageTransferEvent> Function(String url)? streamHandler;
+
+  @override
+  Future<Uint8List?> crateApiSessionLoadCachedImage({
+    required String url,
+  }) async {
+    cacheLookups.add(url);
+    return cachedImages[url];
+  }
 
   @override
   Future<Uint8List> crateApiSessionFetchImage({
@@ -137,12 +156,28 @@ Future<void> _settleImages(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  bool Function() predicate, {
+  int maxAttempts = 50,
+}) async {
+  for (var i = 0; i < maxAttempts; i++) {
+    if (predicate()) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+}
+
 void main() {
   final api = _Api();
   setUpAll(() => overrideRustLibApi(api));
   setUp(() {
     api.requests.clear();
     api.calls.clear();
+    api.cacheLookups.clear();
+    api.cachedImages.clear();
     api.gatedUrls.clear();
     api.fail = false;
     api.streamHandler = null;
@@ -490,31 +525,27 @@ void main() {
       expect(find.textContaining('secret-123'), findsNothing);
       expect(api.calls.single.allowUntrusted, isFalse);
 
-      // Tap opens dialog showing full URL with cancel / copy link / load actions.
+      // Tap opens dialog showing full URL (click-to-copy) with cancel / load actions.
       await tester.tap(placeholder);
       await tester.pumpAndSettle();
       expect(find.text(_zh.chatExternalImageConfirmTitle), findsOneWidget);
       expect(find.text(url), findsOneWidget);
+      final urlBox = find.byKey(const ValueKey('external-image-url'));
       final cancelButton = find.byKey(const ValueKey('external-image-cancel'));
-      final copyButton = find.byKey(const ValueKey('external-image-copy'));
       final loadButton = find.byKey(const ValueKey('external-image-load'));
+      expect(urlBox, findsOneWidget);
       expect(cancelButton, findsOneWidget);
-      expect(copyButton, findsOneWidget);
       expect(loadButton, findsOneWidget);
+      expect(find.byKey(const ValueKey('external-image-copy')), findsNothing);
       final cancelRect = tester.getRect(cancelButton);
-      final copyRect = tester.getRect(copyButton);
       final loadRect = tester.getRect(loadButton);
-      expect(cancelRect.left, lessThan(copyRect.left));
-      expect(copyRect.left, lessThan(loadRect.left));
-      expect(cancelRect.center.dy, closeTo(copyRect.center.dy, 0.5));
-      expect(copyRect.center.dy, closeTo(loadRect.center.dy, 0.5));
-      expect(cancelRect.height, closeTo(copyRect.height, 0.5));
-      expect(copyRect.height, closeTo(loadRect.height, 0.5));
-      expect(cancelRect.width, closeTo(copyRect.width, 0.5));
-      expect(copyRect.width, closeTo(loadRect.width, 0.5));
+      expect(cancelRect.left, lessThan(loadRect.left));
+      expect(cancelRect.center.dy, closeTo(loadRect.center.dy, 0.5));
+      expect(cancelRect.height, closeTo(loadRect.height, 0.5));
+      expect(cancelRect.width, closeTo(loadRect.width, 0.5));
       expect(
         tester
-            .widget<TextButton>(loadButton)
+            .widget<FilledButton>(loadButton)
             .style
             ?.backgroundColor
             ?.resolve(const <WidgetState>{}),
@@ -527,8 +558,8 @@ void main() {
         ),
       );
 
-      // Copy link copies full URL without dismissing dialog or loading image.
-      await tester.tap(copyButton);
+      // Tapping the URL box copies full URL without dismissing dialog or loading image.
+      await tester.tap(urlBox);
       await tester.pump();
       expect(copiedText, url);
       expect(
@@ -750,7 +781,7 @@ void main() {
   );
 
   testWidgets(
-    'external image confirm dialog stacks buttons vertically on compact screens',
+    'external image confirm dialog keeps two side-by-side buttons on compact screens',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -778,21 +809,671 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('remote-image-placeholder')));
       await tester.pumpAndSettle();
 
-      final loadRect = tester.getRect(
-        find.byKey(const ValueKey('external-image-load')),
-      );
-      final copyRect = tester.getRect(
-        find.byKey(const ValueKey('external-image-copy')),
-      );
       final cancelRect = tester.getRect(
         find.byKey(const ValueKey('external-image-cancel')),
       );
-      expect(loadRect.top, lessThan(copyRect.top));
-      expect(copyRect.top, lessThan(cancelRect.top));
-      expect(loadRect.width, closeTo(copyRect.width, 0.5));
-      expect(copyRect.width, closeTo(cancelRect.width, 0.5));
-      expect(loadRect.height, closeTo(copyRect.height, 0.5));
-      expect(copyRect.height, closeTo(cancelRect.height, 0.5));
+      final loadRect = tester.getRect(
+        find.byKey(const ValueKey('external-image-load')),
+      );
+      expect(cancelRect.left, lessThan(loadRect.left));
+      expect(cancelRect.center.dy, closeTo(loadRect.center.dy, 0.5));
+      expect(cancelRect.width, closeTo(loadRect.width, 0.5));
+      expect(cancelRect.height, closeTo(loadRect.height, 0.5));
+    },
+  );
+
+  testWidgets(
+    'chat bubble and media grid prefer t_ thumbnail while viewer and callbacks keep p_ original URL',
+    (tester) async {
+      const mainUrl =
+          'https://i.146514.xyz/202612/p_0123456789abcdef0123456789abcdef.webp';
+      const thumbUrl =
+          'https://i.146514.xyz/202612/t_0123456789abcdef0123456789abcdef.webp';
+      String? tappedUrl;
+
+      await _mount(
+        tester,
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                width: 300,
+                height: 300,
+                child: MessageContent(
+                  text: mainUrl,
+                  style: const TextStyle(),
+                  onImageTap: (u) => tappedUrl = u,
+                ),
+              ),
+            ),
+            const Expanded(
+              child: SizedBox(
+                width: 300,
+                height: 300,
+                child: MediaGrid(urls: [mainUrl], onOpen: _noopOpen),
+              ),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(api.requests, [thumbUrl]);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MessageContent),
+          matching: find.byType(Image),
+        ),
+      );
+      await tester.pump();
+      expect(tappedUrl, mainUrl);
+
+      api.requests.clear();
+      await _mount(tester, const MediaViewer(urls: [mainUrl]));
+      await tester.pumpAndSettle();
+      expect(api.requests, [mainUrl]);
+    },
+  );
+
+  testWidgets(
+    'RemoteImage falls back to p_ original when t_ thumbnail fails, never exposes t_ on total failure, and resets cleanly on URL switch',
+    (tester) async {
+      const mainUrlA =
+          'https://i.146514.xyz/202612/p_abcdef0123456789abcdef0123456789.webp';
+      const thumbUrlA =
+          'https://i.146514.xyz/202612/t_abcdef0123456789abcdef0123456789.webp';
+      const mainUrlB =
+          'https://i.146514.xyz/202612/p_fedcba9876543210fedcba9876543210.webp';
+      const thumbUrlB =
+          'https://i.146514.xyz/202612/t_fedcba9876543210fedcba9876543210.webp';
+
+      api.streamHandler = (url) async* {
+        if (url == thumbUrlA) {
+          yield const CoreImageTransferEvent.failed(
+            error: CoreError.connection(message: 'thumb missing'),
+          );
+          return;
+        }
+        yield CoreImageTransferEvent.downloaded(bytes: _png);
+      };
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            locale: Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: RemoteImage(url: mainUrlA, preferThumbnail: true),
+            ),
+          ),
+        ),
+      );
+      await _settleImages(tester);
+
+      expect(api.requests, [thumbUrlA, mainUrlA]);
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text(_zh.chatImageLoadFailed), findsNothing);
+
+      // Reusing the same RemoteImage state for a new URL must still try its t_ thumbnail first.
+      api.requests.clear();
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            locale: Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: RemoteImage(url: mainUrlB, preferThumbnail: true),
+            ),
+          ),
+        ),
+      );
+      await _settleImages(tester);
+
+      expect(api.requests, [thumbUrlB]);
+      expect(find.byType(Image), findsOneWidget);
+
+      // When both t_ and p_ fail, error UI shows original p_ URL rather than internal t_ URL.
+      api.requests.clear();
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      api.streamHandler = (_) async* {
+        yield const CoreImageTransferEvent.failed(
+          error: CoreError.connection(message: 'both offline'),
+        );
+      };
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            locale: Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: RemoteImage(
+                key: ValueKey('both-fail'),
+                url: mainUrlA,
+                preferThumbnail: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(api.requests, [thumbUrlA, mainUrlA]);
+      expect(find.text(_zh.chatImageLoadFailed), findsOneWidget);
+      expect(find.text(mainUrlA), findsOneWidget);
+      expect(find.text(thumbUrlA), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'RemoteImage(preferThumbnail: true) uses cached p_ original without network fetch and falls back to t_ if cached bytes are corrupt',
+    (tester) async {
+      const mainUrl =
+          'https://i.146514.xyz/202612/p_22223333444455556666777788889999.gif';
+      api.cachedImages[mainUrl] = _png;
+
+      await _mount(
+        tester,
+        const RemoteImage(url: mainUrl, preferThumbnail: true),
+      );
+      await tester.pumpAndSettle();
+
+      expect(api.cacheLookups, [mainUrl]);
+      expect(api.requests, isEmpty);
+      expect(find.byType(Image), findsOneWidget);
+
+      // Corrupt cached bytes fall back to t_ thumbnail instead of failing.
+      const corruptMainUrl =
+          'https://i.146514.xyz/202612/p_3333444455556666777788889999aaaa.webp';
+      const corruptThumbUrl =
+          'https://i.146514.xyz/202612/t_3333444455556666777788889999aaaa.webp';
+      api.cacheLookups.clear();
+      api.requests.clear();
+      api.cachedImages[corruptMainUrl] = Uint8List.fromList([1, 2, 3, 4]);
+
+      await _mount(
+        tester,
+        const RemoteImage(url: corruptMainUrl, preferThumbnail: true),
+      );
+      await tester.pumpAndSettle();
+
+      expect(api.cacheLookups, [corruptMainUrl]);
+      expect(api.requests, [corruptThumbUrl]);
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text(_zh.chatImageLoadFailed), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'RemoteImage(progressiveThumbnail: true) skips t_ on direct p_ hit, shows cached t_ during p_ download, and swaps cleanly on p_ load',
+    (tester) async {
+      // Direct hit (no Progress event before Downloaded) must not read t_ from disk.
+      const directMainUrl =
+          'https://i.146514.xyz/202612/p_444455556666777788889999aaaabbbb.webp';
+      const directThumbUrl =
+          'https://i.146514.xyz/202612/t_444455556666777788889999aaaabbbb.webp';
+      api.cachedImages[directThumbUrl] = _png;
+
+      var directLoaded = false;
+      await _mount(
+        tester,
+        RemoteImage(
+          url: directMainUrl,
+          progressiveThumbnail: true,
+          onLoaded: () => directLoaded = true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(directLoaded, isTrue);
+      expect(api.requests, [directMainUrl]);
+      expect(api.cacheLookups, isEmpty);
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-placeholder')),
+        findsNothing,
+      );
+
+      // Network miss (Progress emitted) shows cached t_ placeholder until p_ completes.
+      api.requests.clear();
+      api.cacheLookups.clear();
+      const progMainUrl =
+          'https://i.146514.xyz/202612/p_55556666777788889999aaaabbbbcccc.webp';
+      const progThumbUrl =
+          'https://i.146514.xyz/202612/t_55556666777788889999aaaabbbbcccc.webp';
+      api.cachedImages[progThumbUrl] = _png;
+      final finishMain = Completer<void>();
+      addTearDown(() {
+        if (!finishMain.isCompleted) finishMain.complete();
+      });
+      api.streamHandler = (url) async* {
+        if (url == progMainUrl) {
+          yield const CoreImageTransferEvent.progress(
+            transferred: 0,
+            total: null,
+          );
+          yield const CoreImageTransferEvent.progress(
+            transferred: 40,
+            total: 100,
+          );
+          await finishMain.future;
+          yield CoreImageTransferEvent.downloaded(bytes: _png);
+        }
+      };
+
+      var mainLoaded = false;
+      final placeholderStates = <bool>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Center(
+                child: RemoteImage(
+                  url: progMainUrl,
+                  progressiveThumbnail: true,
+                  onLoaded: () => mainLoaded = true,
+                  onPlaceholderChanged: placeholderStates.add,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _pumpUntil(
+        tester,
+        () =>
+            find
+                .byKey(const ValueKey('remote-image-progressive-placeholder'))
+                .evaluate()
+                .isNotEmpty &&
+            placeholderStates.isNotEmpty,
+      );
+
+      expect(api.requests, [progMainUrl]);
+      expect(api.cacheLookups, [progThumbUrl]);
+      expect(mainLoaded, isFalse);
+      expect(placeholderStates, [true]);
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-placeholder')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-indicator')),
+        findsOneWidget,
+      );
+
+      finishMain.complete();
+      await _pumpUntil(tester, () => mainLoaded);
+      await tester.pump();
+
+      expect(mainLoaded, isTrue);
+      expect(placeholderStates, [true, false]);
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-placeholder')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-indicator')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'RemoteImage(progressiveThumbnail: true) reuses in-flight t_ without duplicate fetch and does not fetch uncached t_',
+    (tester) async {
+      // In-flight t_ started by preview bubble is reused by progressive viewer.
+      const mainUrl =
+          'https://i.146514.xyz/202612/p_6666777788889999aaaabbbbccccdddd.webp';
+      const thumbUrl =
+          'https://i.146514.xyz/202612/t_6666777788889999aaaabbbbccccdddd.webp';
+      final finishThumb = Completer<void>();
+      final finishMain = Completer<void>();
+      addTearDown(() {
+        if (!finishThumb.isCompleted) finishThumb.complete();
+        if (!finishMain.isCompleted) finishMain.complete();
+      });
+      api.streamHandler = (url) async* {
+        if (url == thumbUrl) {
+          yield const CoreImageTransferEvent.progress(
+            transferred: 0,
+            total: null,
+          );
+          await finishThumb.future;
+          yield CoreImageTransferEvent.downloaded(bytes: _png);
+          return;
+        }
+        if (url == mainUrl) {
+          yield const CoreImageTransferEvent.progress(
+            transferred: 0,
+            total: null,
+          );
+          await finishMain.future;
+          yield CoreImageTransferEvent.downloaded(bytes: _png);
+        }
+      };
+
+      // First mount bubble alone and wait deterministically until t_ is in-flight.
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            locale: Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  Expanded(
+                    child: RemoteImage(
+                      key: ValueKey('bubble-thumb'),
+                      url: mainUrl,
+                      preferThumbnail: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await _pumpUntil(tester, () => api.requests.contains(thumbUrl));
+
+      // Now mount progressive viewer while t_ is guaranteed in-flight.
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            locale: Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  Expanded(
+                    child: RemoteImage(
+                      key: ValueKey('bubble-thumb'),
+                      url: mainUrl,
+                      preferThumbnail: true,
+                    ),
+                  ),
+                  Expanded(
+                    child: RemoteImage(
+                      key: ValueKey('viewer-prog'),
+                      url: mainUrl,
+                      progressiveThumbnail: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await _pumpUntil(tester, () => api.requests.contains(mainUrl));
+      await tester.pump();
+
+      // Finish thumb while main is still pending: progressive widget reuses in-flight thumb.
+      finishThumb.complete();
+      await _pumpUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey('remote-image-progressive-placeholder'))
+            .evaluate()
+            .isNotEmpty,
+      );
+
+      expect(api.requests.where((u) => u == thumbUrl).length, 1);
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-placeholder')),
+        findsOneWidget,
+      );
+
+      finishMain.complete();
+      await _pumpUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey('remote-image-progressive-placeholder'))
+            .evaluate()
+            .isEmpty,
+      );
+
+      // When t_ is neither cached nor in-flight, progressive viewer never fetches t_ over network.
+      api.requests.clear();
+      api.cacheLookups.clear();
+      const uncachedMain =
+          'https://i.146514.xyz/202612/p_777788889999aaaabbbbccccddddeeee.webp';
+      const uncachedThumb =
+          'https://i.146514.xyz/202612/t_777788889999aaaabbbbccccddddeeee.webp';
+      final finishUncached = Completer<void>();
+      addTearDown(() {
+        if (!finishUncached.isCompleted) finishUncached.complete();
+      });
+      api.streamHandler = (url) async* {
+        yield const CoreImageTransferEvent.progress(
+          transferred: 10,
+          total: 100,
+        );
+        await finishUncached.future;
+        yield CoreImageTransferEvent.downloaded(bytes: _png);
+      };
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            locale: Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: RemoteImage(url: uncachedMain, progressiveThumbnail: true),
+            ),
+          ),
+        ),
+      );
+      await _pumpUntil(tester, () => api.cacheLookups.contains(uncachedThumb));
+      await tester.pump();
+
+      expect(api.requests, [uncachedMain]);
+      expect(api.cacheLookups, [uncachedThumb]);
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-placeholder')),
+        findsNothing,
+      );
+      expect(find.byType(ProgressRing), findsOneWidget);
+
+      finishUncached.complete();
+      await _pumpUntil(
+        tester,
+        () => find.byType(ProgressRing).evaluate().isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'RemoteImage(progressiveThumbnail: true) preserves cached t_ on p_ failure and recovers on retry',
+    (tester) async {
+      const mainUrl =
+          'https://i.146514.xyz/202612/p_88889999aaaabbbbccccddddeeeeffff.webp';
+      const thumbUrl =
+          'https://i.146514.xyz/202612/t_88889999aaaabbbbccccddddeeeeffff.webp';
+      api.cachedImages[thumbUrl] = _png;
+      var attempt = 0;
+      api.streamHandler = (url) async* {
+        attempt++;
+        if (attempt == 1) {
+          // Simulate immediate failure (e.g. negative cache hit without Progress event).
+          yield const CoreImageTransferEvent.failed(
+            error: CoreError.connection(message: 'offline'),
+          );
+          return;
+        }
+        yield const CoreImageTransferEvent.progress(
+          transferred: 50,
+          total: 100,
+        );
+        yield CoreImageTransferEvent.downloaded(bytes: _png);
+      };
+
+      var loaded = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Center(
+                child: RemoteImage(
+                  url: mainUrl,
+                  progressiveThumbnail: true,
+                  onLoaded: () => loaded = true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _pumpUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey('remote-image-progressive-error'))
+            .evaluate()
+            .isNotEmpty,
+      );
+
+      expect(loaded, isFalse);
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-placeholder')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-error')),
+        findsOneWidget,
+      );
+      expect(find.text(_zh.chatImageLoadFailed), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('remote-image-retry')));
+      await _pumpUntil(tester, () => loaded);
+      await tester.pump();
+
+      expect(loaded, isTrue);
+      expect(api.calls.last.bypassNegativeCache, isTrue);
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-placeholder')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('remote-image-progressive-error')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'downloading p_ evicts same-session preview ImageCache entries so remount hits cached p_ without refreshing mounted preview',
+    (tester) async {
+      const mainUrl =
+          'https://i.146514.xyz/202612/p_aaaa1111bbbb2222cccc3333dddd4444.webp';
+      const thumbUrl =
+          'https://i.146514.xyz/202612/t_aaaa1111bbbb2222cccc3333dddd4444.webp';
+
+      // Initial bubble mount misses cached p_ and fetches t_.
+      await _mount(
+        tester,
+        const RemoteImage(url: mainUrl, cacheWidth: 512, preferThumbnail: true),
+      );
+      await tester.pumpAndSettle();
+      expect(api.requests, [thumbUrl]);
+
+      // Downloading p_ (e.g. via MediaViewer) writes p_ to disk cache and evicts preview entry.
+      api.requests.clear();
+      api.cacheLookups.clear();
+      api.streamHandler = (url) async* {
+        if (url == mainUrl) {
+          api.cachedImages[mainUrl] = _png;
+          yield CoreImageTransferEvent.downloaded(bytes: _png);
+        }
+      };
+      await _mount(
+        tester,
+        const RemoteImage(url: mainUrl, progressiveThumbnail: true),
+      );
+      await tester.pumpAndSettle();
+      expect(api.requests, [mainUrl]);
+
+      // Remounting preview with identical cacheWidth in the same session now reads cached p_ without network fetch.
+      api.requests.clear();
+      api.cacheLookups.clear();
+      api.streamHandler = null;
+      await _mount(
+        tester,
+        const RemoteImage(url: mainUrl, cacheWidth: 512, preferThumbnail: true),
+      );
+      await tester.pumpAndSettle();
+      expect(api.cacheLookups, [mainUrl]);
+      expect(api.requests, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'RemoteImage(progressiveThumbnail: true) renders error card without overflow on extreme tall and wide aspect ratios',
+    (tester) async {
+      for (final (label, bytes, id) in [
+        ('tall', _tallPng, 'bbbb1111cccc2222dddd3333eeee4444'),
+        ('wide', _widePng, 'cccc1111dddd2222eeee3333ffff4444'),
+      ]) {
+        final mainUrl = 'https://i.146514.xyz/202612/p_$id.webp';
+        final thumbUrl = 'https://i.146514.xyz/202612/t_$id.webp';
+        api.cachedImages[thumbUrl] = bytes;
+        api.streamHandler = (_) async* {
+          yield const CoreImageTransferEvent.failed(
+            error: CoreError.connection(message: 'offline'),
+          );
+        };
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: appLocalizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: Center(
+                  child: RemoteImage(
+                    key: ValueKey('extreme-$label'),
+                    url: mainUrl,
+                    progressiveThumbnail: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await _pumpUntil(
+          tester,
+          () => find
+              .byKey(const ValueKey('remote-image-progressive-error'))
+              .evaluate()
+              .isNotEmpty,
+        );
+        await tester.pump();
+
+        expect(tester.takeException(), isNull, reason: label);
+        expect(
+          find.byKey(const ValueKey('remote-image-progressive-placeholder')),
+          findsOneWidget,
+          reason: label,
+        );
+        expect(
+          find.byKey(const ValueKey('remote-image-retry')),
+          findsOneWidget,
+          reason: label,
+        );
+      }
     },
   );
 }

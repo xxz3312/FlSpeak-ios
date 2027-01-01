@@ -9,18 +9,16 @@ import 'package:flutter/foundation.dart'
         SynchronousFuture,
         Uint8List,
         immutable;
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart'
-    hide AlertDialog, ButtonStyle, SelectableText, TextButton;
+    hide ButtonStyle, SelectableText, TextButton;
 
 import '../core/image_host.dart';
 import '../core/models.dart';
-import '../core/notices.dart';
 import '../core/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
-import 'common.dart';
+import 'external_url_confirm_dialog.dart';
 import 'prism.dart';
 import 'progress_ring.dart';
 
@@ -66,104 +64,21 @@ class ExternalImageApprovalsController extends Notifier<Set<String>> {
   }
 }
 
-/// 弹出外部图片加载确认对话框：展示完整可选择 URL，提供取消、复制链接与加载图片操作。
+/// 弹出外部图片加载确认对话框：展示完整 URL（点击链接即复制），提供取消与加载图片操作。
 Future<bool> showExternalImageConfirmDialog(
   BuildContext context, {
   required String url,
-}) async {
+}) {
   final l10n = AppLocalizations.of(context);
-  final scheme = Theme.of(context).colorScheme;
-  final texts = Theme.of(context).textTheme;
-  final result = await showFloatingDialog<bool>(
-    context: context,
-    child: Consumer(
-      builder: (dialogContext, ref, _) {
-        Widget actionLabel(String text) => FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(text, maxLines: 1, softWrap: false),
-        );
-
-        final isCompact = dialogContext.isCompact;
-        final cancelButton = TextButton(
-          key: const ValueKey('external-image-cancel'),
-          style: modalActionButtonStyle(
-            dialogContext,
-            tone: ModalActionTone.secondary,
-          ),
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: actionLabel(l10n.commonCancel),
-        );
-        final copyButton = TextButton(
-          key: const ValueKey('external-image-copy'),
-          style: modalActionButtonStyle(
-            dialogContext,
-            tone: ModalActionTone.secondary,
-          ),
-          onPressed: () {
-            unawaited(Clipboard.setData(ClipboardData(text: url)));
-            ref
-                .read(noticeCenterProvider.notifier)
-                .show(l10n.aboutCopySuccess, tone: NoticeTone.info);
-          },
-          child: actionLabel(l10n.chatExternalImageCopyLink),
-        );
-        final loadButton = TextButton(
-          key: const ValueKey('external-image-load'),
-          style: modalActionButtonStyle(
-            dialogContext,
-            tone: ModalActionTone.primary,
-          ),
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: actionLabel(l10n.chatExternalImageConfirmLoad),
-        );
-
-        return AlertDialog(
-          title: l10n.chatExternalImageConfirmTitle,
-          padding: const EdgeInsets.fromLTRB(13, 6, 13, 13),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 17),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 240),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      url,
-                      style: texts.bodyMedium?.copyWith(
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 17),
-              Padding(
-                padding: const EdgeInsets.all(3),
-                child: isCompact
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 8,
-                        children: [loadButton, copyButton, cancelButton],
-                      )
-                    : Row(
-                        spacing: 8,
-                        children: [
-                          Expanded(child: cancelButton),
-                          Expanded(child: copyButton),
-                          Expanded(child: loadButton),
-                        ],
-                      ),
-              ),
-            ],
-          ),
-        );
-      },
-    ),
+  return showExternalUrlConfirmDialog(
+    context,
+    title: l10n.chatExternalImageConfirmTitle,
+    url: url,
+    confirmLabel: l10n.chatExternalImageConfirmLoad,
+    urlKey: const ValueKey('external-image-url'),
+    cancelKey: const ValueKey('external-image-cancel'),
+    confirmKey: const ValueKey('external-image-load'),
   );
-  return result ?? false;
 }
 
 class _SharedImageTransfer {
@@ -240,10 +155,52 @@ class _SharedImageTransfer {
   }
 }
 
+/// 深色半透明渐进叠层前景，确保在明/暗主题及亮/暗缩略图上都保持高对比度。
+const Color _progressiveOverlayForeground = Colors.white;
+
+const int _maxTrackedPreviewUrls = 256;
+
 typedef _HttpTransferKey = ({String url, bool allowUntrustedNetwork});
 
 final Map<_HttpTransferKey, _SharedImageTransfer> _inFlightHttp = {};
 final Map<_ChannelTransferKey, _SharedImageTransfer> _inFlightChannel = {};
+final Map<String, Set<ImageProvider<Object>>> _thumbnailPreviewCacheKeys = {};
+
+void _trackThumbnailPreviewProvider(
+  String originalUrl,
+  ImageProvider<Object> effectiveProvider,
+) {
+  final key = originalUrl.trim();
+  final providers =
+      _thumbnailPreviewCacheKeys.remove(key) ?? <ImageProvider<Object>>{};
+  providers.add(effectiveProvider);
+  _thumbnailPreviewCacheKeys[key] = providers;
+  if (_thumbnailPreviewCacheKeys.length > _maxTrackedPreviewUrls) {
+    _thumbnailPreviewCacheKeys.remove(_thumbnailPreviewCacheKeys.keys.first);
+  }
+}
+
+/// 原图落盘后清退同 URL 预览位的 Flutter 内存缓存条（不主动刷新已挂载视图），
+/// 使同会话内后续新挂载或重建直接命中本地 `p_` 缓存。
+void markRemoteOriginalCached(String originalUrl) {
+  final key = originalUrl.trim();
+  final providers = _thumbnailPreviewCacheKeys.remove(key);
+  if (providers == null) {
+    return;
+  }
+  for (final provider in providers) {
+    unawaited(provider.evict());
+  }
+}
+
+_SharedImageTransfer? _findInFlightHttpTransfer(
+  String url, {
+  required bool allowUntrustedNetwork,
+}) =>
+    _inFlightHttp[(url: url, allowUntrustedNetwork: allowUntrustedNetwork)] ??
+    (allowUntrustedNetwork
+        ? _inFlightHttp[(url: url, allowUntrustedNetwork: false)]
+        : null);
 
 typedef _ChannelTransferKey = ({
   int coreId,
@@ -257,10 +214,19 @@ _SharedImageTransfer _sharedHttpTransfer(
   String url, {
   required bool allowUntrustedNetwork,
   required bool bypassNegativeCache,
+  bool evictThumbnailPreviews = false,
 }) {
   final transferKey = (url: url, allowUntrustedNetwork: allowUntrustedNetwork);
   final existing = _inFlightHttp[transferKey];
   if (existing != null) {
+    if (evictThumbnailPreviews && deriveCloudThumbnailUrl(url) != null) {
+      unawaited(
+        existing.future.then(
+          (_) => markRemoteOriginalCached(url),
+          onError: (_, _) {},
+        ),
+      );
+    }
     return existing;
   }
   late final _SharedImageTransfer transfer;
@@ -277,6 +243,14 @@ _SharedImageTransfer _sharedHttpTransfer(
     },
   );
   _inFlightHttp[transferKey] = transfer;
+  if (evictThumbnailPreviews && deriveCloudThumbnailUrl(url) != null) {
+    unawaited(
+      transfer.future.then(
+        (_) => markRemoteOriginalCached(url),
+        onError: (_, _) {},
+      ),
+    );
+  }
   return transfer;
 }
 
@@ -308,17 +282,22 @@ _SharedImageTransfer _sharedChannelTransfer(ChannelFileImageProvider key) {
   return transfer;
 }
 
-/// 基于 URL 值键的远端图片 Provider：经 Rust 受控抓取流输出进度，并与同 URL 并发视图共享单飞请求。
+/// 基于 URL 值键的远端图片 Provider：经 Rust 受控抓取流输出进度，并与同 URL 并发视图共享单飞请求；
+/// 可选指定 `preferCachedUrl`（先读本地磁盘缓存，零外连）与 `fallbackUrl`（主地址失败时回退）。
 @immutable
 class RemoteUrlImageProvider extends ImageProvider<RemoteUrlImageProvider> {
   const RemoteUrlImageProvider(
     this.url, {
+    this.fallbackUrl,
+    this.preferCachedUrl,
     this.scale = 1.0,
     this.allowUntrustedNetwork = false,
     this.bypassNegativeCache = false,
   });
 
   final String url;
+  final String? fallbackUrl;
+  final String? preferCachedUrl;
   final double scale;
   final bool allowUntrustedNetwork;
   final bool bypassNegativeCache;
@@ -333,11 +312,20 @@ class RemoteUrlImageProvider extends ImageProvider<RemoteUrlImageProvider> {
     ImageDecoderCallback decode,
   ) {
     final chunkEvents = StreamController<ImageChunkEvent>();
-    Future<ui.Codec> load() async {
+    Future<ui.Codec> decodeBytes(Uint8List bytes) async {
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      return decode(buffer);
+    }
+
+    Future<ui.Codec> loadUrl(
+      String targetUrl, {
+      required bool evictThumbnailPreviews,
+    }) async {
       final transfer = _sharedHttpTransfer(
-        key.url,
+        targetUrl,
         allowUntrustedNetwork: key.allowUntrustedNetwork,
         bypassNegativeCache: key.bypassNegativeCache,
+        evictThumbnailPreviews: evictThumbnailPreviews,
       );
       final unsubscribe = transfer.subscribeProgress((event) {
         if (!chunkEvents.isClosed) {
@@ -346,10 +334,40 @@ class RemoteUrlImageProvider extends ImageProvider<RemoteUrlImageProvider> {
       });
       try {
         final bytes = await transfer.future;
-        final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-        return await decode(buffer);
+        return await decodeBytes(bytes);
       } finally {
         unsubscribe();
+      }
+    }
+
+    Future<ui.Codec> load() async {
+      try {
+        final preferCached = key.preferCachedUrl;
+        if (preferCached != null) {
+          final cachedBytes = await loadCachedImage(url: preferCached);
+          if (cachedBytes != null && cachedBytes.isNotEmpty) {
+            try {
+              return await decodeBytes(cachedBytes);
+            } on Object {
+              // 仅在本地缓存字节解码失败时回落常规加载链。
+            }
+          }
+        }
+        try {
+          return await loadUrl(
+            key.url,
+            evictThumbnailPreviews: key.preferCachedUrl == null,
+          );
+        } on Object catch (error) {
+          final fallback = key.fallbackUrl;
+          if (error is CoreError_ExternalImageConfirmationRequired ||
+              fallback == null ||
+              fallback == key.url) {
+            rethrow;
+          }
+          return await loadUrl(fallback, evictThumbnailPreviews: false);
+        }
+      } finally {
         await chunkEvents.close();
       }
     }
@@ -371,11 +389,19 @@ class RemoteUrlImageProvider extends ImageProvider<RemoteUrlImageProvider> {
       identical(this, other) ||
       other is RemoteUrlImageProvider &&
           other.url == url &&
+          other.fallbackUrl == fallbackUrl &&
+          other.preferCachedUrl == preferCachedUrl &&
           other.scale == scale &&
           other.allowUntrustedNetwork == allowUntrustedNetwork;
 
   @override
-  int get hashCode => Object.hash(url, scale, allowUntrustedNetwork);
+  int get hashCode => Object.hash(
+    url,
+    fallbackUrl,
+    preferCachedUrl,
+    scale,
+    allowUntrustedNetwork,
+  );
 }
 
 /// 绑定连接周期与频道 ID 的 `tsfile://` 图片 Provider。
@@ -473,9 +499,15 @@ class RemoteImage extends ConsumerStatefulWidget {
     this.cacheWidth,
     this.cacheHeight,
     this.foregroundColor,
+    this.preferThumbnail = false,
+    this.progressiveThumbnail = false,
     this.onLoaded,
+    this.onPlaceholderChanged,
     super.key,
-  });
+  }) : assert(
+         !(preferThumbnail && progressiveThumbnail),
+         'preferThumbnail and progressiveThumbnail are mutually exclusive',
+       );
 
   final String url;
   final int? channelId;
@@ -485,7 +517,10 @@ class RemoteImage extends ConsumerStatefulWidget {
   final int? cacheWidth;
   final int? cacheHeight;
   final Color? foregroundColor;
+  final bool preferThumbnail;
+  final bool progressiveThumbnail;
   final VoidCallback? onLoaded;
+  final ValueChanged<bool>? onPlaceholderChanged;
 
   @override
   ConsumerState<RemoteImage> createState() => _RemoteImageState();
@@ -495,6 +530,10 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
   int _retryNonce = 0;
   bool _bypassNegativeCache = false;
   Object? _notifiedLoadedKey;
+  ui.Image? _placeholderImage;
+  bool _placeholderRequested = false;
+  int _placeholderGeneration = 0;
+  bool _reportedPlaceholderVisible = false;
 
   bool get _isTsFile => widget.url.trim().toLowerCase().startsWith('tsfile://');
 
@@ -502,27 +541,136 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
   void didUpdateWidget(covariant RemoteImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url ||
-        oldWidget.channelId != widget.channelId) {
+        oldWidget.channelId != widget.channelId ||
+        oldWidget.preferThumbnail != widget.preferThumbnail ||
+        oldWidget.progressiveThumbnail != widget.progressiveThumbnail) {
       _retryNonce = 0;
       _bypassNegativeCache = false;
       _notifiedLoadedKey = null;
+      _disposePlaceholder();
     }
   }
 
-  void _notifyLoadedOnce(Object key) {
-    final onLoaded = widget.onLoaded;
-    if (onLoaded == null || _notifiedLoadedKey == key) {
+  @override
+  void dispose() {
+    _placeholderGeneration++;
+    final image = _placeholderImage;
+    _placeholderImage = null;
+    image?.dispose();
+    super.dispose();
+  }
+
+  void _notifyPlaceholderVisible(bool visible, {bool immediate = false}) {
+    if (_reportedPlaceholderVisible == visible) {
       return;
     }
-    _notifiedLoadedKey = key;
+    _reportedPlaceholderVisible = visible;
+    if (widget.onPlaceholderChanged == null) {
+      return;
+    }
+    if (immediate) {
+      widget.onPlaceholderChanged?.call(visible);
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _notifiedLoadedKey == key) {
-        onLoaded();
+      if (mounted && _reportedPlaceholderVisible == visible) {
+        widget.onPlaceholderChanged?.call(visible);
       }
     });
   }
 
-  void _retry(
+  void _disposePlaceholder({
+    bool resetRequest = true,
+    bool immediateNotify = false,
+  }) {
+    _placeholderGeneration++;
+    if (resetRequest) {
+      _placeholderRequested = false;
+    }
+    final image = _placeholderImage;
+    _placeholderImage = null;
+    image?.dispose();
+    _notifyPlaceholderVisible(false, immediate: immediateNotify);
+  }
+
+  void _requestProgressivePlaceholder(
+    String thumbnailUrl, {
+    required bool allowUntrustedNetwork,
+  }) {
+    if (_placeholderRequested || _notifiedLoadedKey != null) {
+      return;
+    }
+    _placeholderRequested = true;
+    final generation = ++_placeholderGeneration;
+    unawaited(
+      _loadProgressivePlaceholder(
+        thumbnailUrl,
+        allowUntrustedNetwork: allowUntrustedNetwork,
+        generation: generation,
+      ),
+    );
+  }
+
+  Future<void> _loadProgressivePlaceholder(
+    String thumbnailUrl, {
+    required bool allowUntrustedNetwork,
+    required int generation,
+  }) async {
+    Uint8List? bytes;
+    final inFlight = _findInFlightHttpTransfer(
+      thumbnailUrl,
+      allowUntrustedNetwork: allowUntrustedNetwork,
+    );
+    if (inFlight != null) {
+      try {
+        bytes = await inFlight.future;
+      } on Object {
+        bytes = null;
+      }
+    } else {
+      try {
+        bytes = await loadCachedImage(url: thumbnailUrl);
+      } on Object {
+        bytes = null;
+      }
+    }
+    if (bytes == null ||
+        bytes.isEmpty ||
+        !mounted ||
+        generation != _placeholderGeneration ||
+        _notifiedLoadedKey != null ||
+        _placeholderImage != null) {
+      return;
+    }
+    ui.Codec? codec;
+    ui.Image? decoded;
+    try {
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      codec = await PaintingBinding.instance.instantiateImageCodecWithSize(
+        buffer,
+      );
+      final frame = await codec.getNextFrame();
+      decoded = frame.image;
+    } on Object {
+      decoded?.dispose();
+      return;
+    } finally {
+      codec?.dispose();
+    }
+    if (!mounted ||
+        generation != _placeholderGeneration ||
+        _notifiedLoadedKey != null ||
+        _placeholderImage != null) {
+      decoded.dispose();
+      return;
+    }
+    setState(() {
+      _placeholderImage = decoded;
+    });
+    _notifyPlaceholderVisible(true, immediate: true);
+  }
+
+  void _evictProviders(
     ImageProvider<Object> rawProvider,
     ImageProvider<Object> effectiveProvider,
   ) {
@@ -530,7 +678,33 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
     if (!identical(rawProvider, effectiveProvider)) {
       unawaited(rawProvider.evict());
     }
+  }
+
+  void _notifyLoadedOnce(Object key) {
+    if (_notifiedLoadedKey == key) {
+      return;
+    }
+    _notifiedLoadedKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _notifiedLoadedKey != key) {
+        return;
+      }
+      if (_placeholderImage != null || _placeholderRequested) {
+        _disposePlaceholder(resetRequest: false, immediateNotify: true);
+      }
+      widget.onLoaded?.call();
+    });
+  }
+
+  void _retry(
+    ImageProvider<Object> rawProvider,
+    ImageProvider<Object> effectiveProvider,
+  ) {
+    _evictProviders(rawProvider, effectiveProvider);
     _notifiedLoadedKey = null;
+    if (_placeholderImage == null) {
+      _placeholderRequested = false;
+    }
     _bypassNegativeCache = true;
     setState(() => _retryNonce++);
   }
@@ -546,10 +720,7 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
     if (!confirmed || !mounted) {
       return;
     }
-    unawaited(effectiveProvider.evict());
-    if (!identical(rawProvider, effectiveProvider)) {
-      unawaited(rawProvider.evict());
-    }
+    _evictProviders(rawProvider, effectiveProvider);
     _notifiedLoadedKey = null;
     _bypassNegativeCache = true;
     ref.read(externalImageApprovalsProvider.notifier).approve(widget.url);
@@ -617,6 +788,42 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
       ),
     );
 
+    Widget failedBody({
+      required Color foreground,
+      String? message,
+      bool showRawUrl = true,
+      VoidCallback? onRetry,
+      double iconGap = 8,
+    }) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.broken_image_rounded, color: foreground),
+        SizedBox(height: iconGap),
+        Text(
+          message ?? l10n.chatImageLoadFailed,
+          key: const ValueKey('remote-image-failed-message'),
+          textAlign: TextAlign.center,
+          style: TextStyle(color: foreground),
+        ),
+        if (showRawUrl) ...[
+          const SizedBox(height: 4),
+          SelectableText(
+            widget.url,
+            maxLines: 2,
+            style: TextStyle(color: foreground, fontSize: 12),
+          ),
+        ],
+        if (onRetry != null)
+          TextButton.icon(
+            key: const ValueKey('remote-image-retry'),
+            onPressed: onRetry,
+            style: ButtonStyle.from(foregroundColor: foreground),
+            icon: const Icon(Icons.refresh_rounded, size: IconSizes.medium),
+            label: Text(l10n.commonRetry),
+          ),
+      ],
+    );
+
     Widget failed({
       String? message,
       bool showRawUrl = true,
@@ -624,47 +831,122 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
     }) => Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.broken_image_rounded, color: color),
-            const SizedBox(height: 8),
-            Text(
-              message ?? l10n.chatImageLoadFailed,
-              key: const ValueKey('remote-image-failed-message'),
-              textAlign: TextAlign.center,
-              style: TextStyle(color: color),
-            ),
-            if (showRawUrl) ...[
-              const SizedBox(height: 4),
-              SelectableText(
-                widget.url,
-                maxLines: 2,
-                style: TextStyle(color: color, fontSize: 12),
-              ),
-            ],
-            if (onRetry != null)
-              TextButton.icon(
-                key: const ValueKey('remote-image-retry'),
-                onPressed: onRetry,
-                style: ButtonStyle.from(foregroundColor: color),
-                icon: const Icon(Icons.refresh_rounded, size: IconSizes.medium),
-                label: Text(l10n.commonRetry),
-              ),
-          ],
+        child: failedBody(
+          foreground: color,
+          message: message,
+          showRawUrl: showRawUrl,
+          onRetry: onRetry,
         ),
       ),
+    );
+
+    double placeholderAspectRatio(ui.Image placeholder) =>
+        placeholder.width > 0 && placeholder.height > 0
+        ? placeholder.width / placeholder.height
+        : 1.0;
+
+    Widget buildProgressiveLoading(ui.Image placeholder, double? progress) =>
+        AspectRatio(
+          aspectRatio: placeholderAspectRatio(placeholder),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              RawImage(
+                key: const ValueKey('remote-image-progressive-placeholder'),
+                image: placeholder,
+                fit: BoxFit.contain,
+              ),
+              Align(
+                alignment: Alignment.bottomRight,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: RepaintBoundary(
+                      child: DecoratedBox(
+                        key: const ValueKey(
+                          'remote-image-progressive-indicator',
+                        ),
+                        decoration: ShapeDecoration(
+                          color: Colors.black.withValues(alpha: 0.56),
+                          shape: AppShape.full,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: ProgressRing(
+                            progress: progress,
+                            size: 22,
+                            strokeWidth: 2.2,
+                            color: _progressiveOverlayForeground,
+                            semanticLabel: l10n.chatImageLoading,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    Widget buildProgressiveFailed(
+      ui.Image placeholder, {
+      required VoidCallback onRetry,
+    }) => Stack(
+      alignment: Alignment.center,
+      children: [
+        AspectRatio(
+          aspectRatio: placeholderAspectRatio(placeholder),
+          child: RawImage(
+            key: const ValueKey('remote-image-progressive-placeholder'),
+            image: placeholder,
+            fit: BoxFit.contain,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 280),
+            child: DecoratedBox(
+              key: const ValueKey('remote-image-progressive-error'),
+              decoration: ShapeDecoration(
+                color: Colors.black.withValues(alpha: 0.68),
+                shape: AppShape.md,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: failedBody(
+                  foreground: _progressiveOverlayForeground,
+                  showRawUrl: false,
+                  onRetry: onRetry,
+                  iconGap: 6,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
 
     Widget buildImage({
       required ImageProvider<Object> rawProvider,
       required bool isTsFile,
+      String? progressiveThumbnailUrl,
+      bool allowUntrustedNetwork = false,
+      String? trackedOriginalUrl,
     }) {
       final effectiveProvider = ResizeImage.resizeIfNeeded(
         widget.cacheWidth,
         widget.cacheHeight,
         rawProvider,
       );
+      if (trackedOriginalUrl != null) {
+        _trackThumbnailPreviewProvider(trackedOriginalUrl, effectiveProvider);
+      }
       final imageKey = (effectiveProvider, _retryNonce);
       return Image(
         key: ValueKey(imageKey),
@@ -676,16 +958,30 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
           if (loadingProgress == null) {
             return child;
           }
+          if (progressiveThumbnailUrl != null) {
+            _requestProgressivePlaceholder(
+              progressiveThumbnailUrl,
+              allowUntrustedNetwork: allowUntrustedNetwork,
+            );
+          }
           final total = loadingProgress.expectedTotalBytes;
           final fraction = (total != null && total > 0)
               ? (loadingProgress.cumulativeBytesLoaded / total).clamp(0.0, 1.0)
               : null;
+          final placeholder = _placeholderImage;
+          if (placeholder != null) {
+            return buildProgressiveLoading(placeholder, fraction);
+          }
           return loading(fraction);
         },
         frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
           if (wasSynchronouslyLoaded || frame != null) {
             _notifyLoadedOnce(imageKey);
             return child;
+          }
+          final placeholder = _placeholderImage;
+          if (placeholder != null) {
+            return buildProgressiveLoading(placeholder, null);
           }
           return loading(null);
         },
@@ -708,6 +1004,19 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
               onTap: () =>
                   unawaited(_confirmAndLoad(rawProvider, effectiveProvider)),
             );
+          }
+          if (progressiveThumbnailUrl != null) {
+            _requestProgressivePlaceholder(
+              progressiveThumbnailUrl,
+              allowUntrustedNetwork: allowUntrustedNetwork,
+            );
+            final placeholder = _placeholderImage;
+            if (placeholder != null) {
+              return buildProgressiveFailed(
+                placeholder,
+                onRetry: () => _retry(rawProvider, effectiveProvider),
+              );
+            }
           }
           return failed(onRetry: () => _retry(rawProvider, effectiveProvider));
         },
@@ -762,13 +1071,26 @@ class _RemoteImageState extends ConsumerState<RemoteImage> {
         (urls) => urls.contains(widget.url.trim()),
       ),
     );
+    final pairedThumbnailUrl =
+        (widget.preferThumbnail || widget.progressiveThumbnail)
+        ? deriveCloudThumbnailUrl(widget.url)
+        : null;
+    final thumbnailUrl = widget.preferThumbnail ? pairedThumbnailUrl : null;
+    final progressiveThumbnailUrl = widget.progressiveThumbnail
+        ? pairedThumbnailUrl
+        : null;
     return buildImage(
       rawProvider: RemoteUrlImageProvider(
-        widget.url,
+        thumbnailUrl ?? widget.url,
+        fallbackUrl: thumbnailUrl != null ? widget.url : null,
+        preferCachedUrl: thumbnailUrl != null ? widget.url : null,
         allowUntrustedNetwork: approved,
         bypassNegativeCache: _bypassNegativeCache,
       ),
       isTsFile: false,
+      progressiveThumbnailUrl: progressiveThumbnailUrl,
+      allowUntrustedNetwork: approved,
+      trackedOriginalUrl: thumbnailUrl != null ? widget.url : null,
     );
   }
 }

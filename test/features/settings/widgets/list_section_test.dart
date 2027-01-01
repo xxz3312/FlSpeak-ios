@@ -395,5 +395,65 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'SectionColumn uses prism ListHeader spacing without stacked bottom padding',
+      (tester) async {
+        await tester.pumpWidget(
+          wrapApp(
+            Brightness.light,
+            SectionColumn(
+              children: [
+                generateSection(
+                  title: 'First',
+                  items: [
+                    SettingsTile(
+                      key: const ValueKey('first-row'),
+                      title: 'Row 1',
+                      onTap: () {},
+                    ),
+                  ],
+                ),
+                generateSection(
+                  title: 'Second',
+                  items: [
+                    SettingsTile(
+                      key: const ValueKey('second-row'),
+                      title: 'Row 2',
+                      onTap: () {},
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final ctx = tester.element(find.byType(SectionColumn));
+        final headerPadding = listHeaderPaddingOf(ctx);
+        final firstHeaderRect = tester.getRect(find.byType(ListHeader).first);
+        final firstRowRect = tester.getRect(
+          find.byKey(const ValueKey('first-row')),
+        );
+        final secondHeaderRect = tester.getRect(find.byType(ListHeader).at(1));
+        final secondRowRect = tester.getRect(
+          find.byKey(const ValueKey('second-row')),
+        );
+        final secondTitleRect = tester.getRect(find.text('Second'));
+
+        expect(firstHeaderRect.top, equals(0));
+        expect(firstRowRect.top - firstHeaderRect.bottom, equals(0));
+        expect(secondHeaderRect.top - firstRowRect.bottom, equals(0));
+        expect(
+          secondTitleRect.top - firstRowRect.bottom,
+          closeTo(headerPadding.top, 0.01),
+        );
+        expect(
+          secondRowRect.top - secondTitleRect.bottom,
+          closeTo(listHeaderGap, 0.01),
+        );
+      },
+    );
   });
 }

@@ -7,7 +7,39 @@ import {
 
 const STORAGE_KEY = 'flspeak.lang';
 
+export function parseLocaleParam(raw: string | null | undefined): Locale | null {
+  if (!raw) return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'zh' || normalized.startsWith('zh-')) return 'zh';
+  if (normalized === 'en' || normalized.startsWith('en-')) return 'en';
+  return null;
+}
+
+export function parseLangFromLocation(
+  search: string,
+  hash: string
+): Locale | null {
+  const fromSearch = parseLocaleParam(new URLSearchParams(search).get('lang'));
+  if (fromSearch) return fromSearch;
+  const qIndex = hash.indexOf('?');
+  if (qIndex !== -1) {
+    return parseLocaleParam(
+      new URLSearchParams(hash.slice(qIndex + 1)).get('lang')
+    );
+  }
+  return null;
+}
+
 function getInitialLocale(): Locale {
+  if (typeof window !== 'undefined') {
+    const fromUrl = parseLangFromLocation(
+      window.location.search,
+      window.location.hash
+    );
+    if (fromUrl) {
+      return fromUrl;
+    }
+  }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === 'zh' || saved === 'en') {
