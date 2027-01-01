@@ -75,6 +75,12 @@ struct ChatMessage: Decodable, Identifiable, Equatable {
     let fromSelf: Bool
     let at: UInt64
 }
+struct ScreenStream: Decodable, Identifiable, Equatable {
+    let id: String
+    let clientId: Int32
+    let name: String
+    let hasAudio: Bool
+}
 struct Snapshot: Decodable, Equatable {
     var state = "disconnected"
     var clientId: Int32 = 0
@@ -103,6 +109,9 @@ struct Snapshot: Decodable, Equatable {
     var identitiesLocked = false
     var memberAudio: [MemberAudioSetting] = []
     var testingMic = false
+    var screenShareSupported = false
+    var streams: [ScreenStream] = []
+    var watchingStreamId: String?
 
     var connected: Bool { state == "connected" }
     var active: Bool { state != "disconnected" }

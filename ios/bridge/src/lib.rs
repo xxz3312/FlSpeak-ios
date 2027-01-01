@@ -12,6 +12,14 @@ use tokio::runtime::{Builder, Runtime};
 struct Core {
     runtime: Runtime,
     handle: SessionHandle,
+    stream_watch: tokio::sync::Mutex<Option<StreamWatch>>,
+}
+struct StreamWatch {
+    id: String,
+    token: String,
+    epoch: u64,
+    source: i32,
+    events: tokio::sync::broadcast::Receiver<session::SessionEvent>,
 }
 static CORE: Mutex<Option<std::sync::Arc<Core>>> = Mutex::new(None);
 static INIT: OnceLock<Mutex<()>> = OnceLock::new();
@@ -61,6 +69,11 @@ enum Command {
     ChannelDescription { channel_id: u64 },
     PrivilegeKey { token: String },
     MicTest { enabled: bool },
+    StreamJoin { stream_id: String, source_client_id: i32, epoch: u64, token: String },
+    StreamPoll { token: String },
+    StreamAnswer { token: String, sdp: String },
+    StreamIce { token: String, sdp: String, mid: Option<String>, m_line: Option<i32> },
+    StreamLeave { token: String },
     Move {
         client_id: i32,
         channel_id: u64,
@@ -138,7 +151,7 @@ fn initialize(path: String, cache: String) -> Result<Value, String> {
         .block_on(handle.set_mic_permitted(false))
         .map_err(|e| e.to_string())?;
     *CORE.lock().map_err(|_| "Session locked")? =
-        Some(std::sync::Arc::new(Core { runtime, handle }));
+        Some(std::sync::Arc::new(Core { runtime, handle, stream_watch: tokio::sync::Mutex::new(None) }));
     Ok(json!(null))
 }
 
@@ -158,11 +171,11 @@ fn run(command: Command) -> Result<Value, String> {
         match command {
             Command::Snapshot => {
                 let s = call!(h.hydrate());
-                let (state, client_id, channel_id) = match s.state {
-                    SessionState::Disconnected => ("disconnected", 0, 0),
-                    SessionState::Connecting => ("connecting", 0, 0),
-                    SessionState::Connected { client_id, channel_id, .. } => ("connected", client_id, channel_id),
-                    SessionState::Reconnecting { .. } => ("reconnecting", 0, 0),
+                let (state, client_id, channel_id, screen_share_supported) = match s.state {
+                    SessionState::Disconnected => ("disconnected", 0, 0, false),
+                    SessionState::Connecting => ("connecting", 0, 0, false),
+                    SessionState::Connected { client_id, channel_id, screen_share_supported, .. } => ("connected", client_id, channel_id, screen_share_supported),
+                    SessionState::Reconnecting { .. } => ("reconnecting", 0, 0, false),
                 };
                 let servers: Vec<_> = s.servers.iter().map(|x| json!({
                     "id": x.id, "label": x.label, "host": x.host, "port": x.port,
@@ -211,7 +224,9 @@ fn run(command: Command) -> Result<Value, String> {
                     "ping": s.network.as_ref().and_then(|n| n.round_trip_ms), "network": network, "secrets_locked": s.secrets_locked,
                     "identities": identities, "active_identity_id": s.identities.active_identity_id,
                     "identities_locked": s.identities.locked, "member_audio": member_audio,
-                    "testing_mic": s.voice.testing_mic
+                    "testing_mic": s.voice.testing_mic, "screen_share_supported": screen_share_supported,
+                    "streams": s.streams.iter().map(|x| json!({"id": x.id, "client_id": x.client_id, "name": x.name, "has_audio": x.has_audio})).collect::<Vec<_>>(),
+                    "watching_stream_id": s.watching_stream_id
                 }));
             }
             Command::ChannelIcon { icon_id, server_id, connection_epoch } => {
@@ -258,6 +273,66 @@ fn run(command: Command) -> Result<Value, String> {
             Command::ChannelDescription { channel_id } => { return Ok(json!(call!(h.channel_description(channel_id)))); }
             Command::PrivilegeKey { token } => { call!(h.use_privilege_key(token)); }
             Command::MicTest { enabled } => { call!(h.set_mic_test(enabled, None)); }
+            Command::StreamJoin { stream_id, source_client_id, epoch, token } => {
+                let mut watch = core.stream_watch.lock().await;
+                let snapshot = call!(h.hydrate());
+                if snapshot.connection_epoch != epoch
+                    || !matches!(snapshot.state, SessionState::Connected { screen_share_supported: true, .. })
+                    || !snapshot.streams.iter().any(|s| s.id == stream_id && s.client_id == source_client_id) {
+                    return Err("Screen share is no longer available".into());
+                }
+                if let Some(previous) = watch.take() {
+                    if previous.epoch == epoch {
+                        let _ = h.leave_stream(previous.id).await;
+                    }
+                }
+                let events = h.subscribe_events();
+                call!(h.join_stream(stream_id.clone(), source_client_id));
+                *watch = Some(StreamWatch { id: stream_id, token, epoch, source: source_client_id, events });
+            }
+            Command::StreamPoll { token } => {
+                let mut slot = core.stream_watch.lock().await;
+                let watch = slot.as_mut().filter(|w| w.token == token).ok_or("Screen share closed")?;
+                let mut result = Vec::new();
+                // Drain only viewer signaling, and bound work per call.
+                for _ in 0..256 {
+                    use session::SessionEvent;
+                    use tokio::sync::broadcast::error::TryRecvError;
+                    match watch.events.try_recv() {
+                        Ok(SessionEvent::StreamOffer { stream_id, source_client_id, sdp })
+                            if stream_id == watch.id && source_client_id == watch.source =>
+                            result.push(json!({"type":"offer","sdp":sdp})),
+                        Ok(SessionEvent::StreamIceCandidate { stream_id, source_client_id, sdp, mid, m_line })
+                            if stream_id == watch.id && source_client_id == watch.source =>
+                            result.push(json!({"type":"ice","sdp":sdp,"mid":mid,"m_line":m_line})),
+                        Ok(SessionEvent::StreamEnded { stream_id, reason }) if stream_id == watch.id =>
+                            result.push(json!({"type":"ended","reason":format!("{reason:?}")})),
+                        Ok(_) => {},
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Lagged(_)) => return Err("Screen share signaling was interrupted".into()),
+                        Err(TryRecvError::Closed) => return Err("Screen share session closed".into()),
+                    }
+                }
+                return Ok(json!(result));
+            }
+            Command::StreamAnswer { token, sdp } => {
+                let slot = core.stream_watch.lock().await;
+                let watch = slot.as_ref().filter(|w| w.token == token).ok_or("Screen share closed")?;
+                call!(h.send_stream_answer(watch.id.clone(), watch.source, sdp));
+            }
+            Command::StreamIce { token, sdp, mid, m_line } => {
+                let slot = core.stream_watch.lock().await;
+                let watch = slot.as_ref().filter(|w| w.token == token).ok_or("Screen share closed")?;
+                call!(h.send_stream_ice_candidate(watch.id.clone(), watch.source, sdp, mid, m_line));
+            }
+            Command::StreamLeave { token } => {
+                let mut slot = core.stream_watch.lock().await;
+                if slot.as_ref().is_some_and(|w| w.token == token) {
+                    if let Some(watch) = slot.take() {
+                        let _ = h.leave_stream(watch.id).await;
+                    }
+                }
+            }
             Command::Move { client_id, channel_id, password } => { call!(h.move_to_channel(client_id, channel_id, password)); }
             Command::Text { target_mode, target_id, message } => { call!(h.send_text(target_mode, target_id, message)); }
             Command::Mute { enabled } => { call!(h.set_muted(enabled)); }

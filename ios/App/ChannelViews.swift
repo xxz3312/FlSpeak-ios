@@ -7,6 +7,7 @@ struct ChannelsView: View {
     @State private var passwordChannel: VoiceChannel?
     @State private var channelPassword = ""
     @State private var selectedMember: Member?
+    @State private var selectedStream: ScreenStream?
     @State private var detailsChannel: VoiceChannel?
     @State private var showNetwork = false
     @State private var showPrivilege = false
@@ -51,14 +52,43 @@ struct ChannelsView: View {
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityHint("查看网络质量")
                         }
+                        if !store.snapshot.streams.isEmpty {
+                            Section("屏幕共享") {
+                                ForEach(store.snapshot.streams) { stream in
+                                    Button {
+                                        selectedStream = stream
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "rectangle.on.rectangle")
+                                                .font(.title2).foregroundStyle(.tint)
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(stream.name.isEmpty ? "屏幕共享" : stream.name).font(.headline)
+                                                Text(store.snapshot.clients.first { $0.id == stream.clientId }?.nickname ?? "频道成员")
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(.tint)
+                                        }
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
                         Section("频道") {
                             ForEach(visibleRows) { row in
                                 channelRow(row)
                                 if !collapsed.contains(row.id) || !search.isEmpty {
-                                    ForEach(filteredMembers(row.id)) { member in
-                                        Button { selectedMember = member } label: {
-                                            MemberRow(member: member, speaking: store.snapshot.speaking.contains(member.id), selfMember: member.id == store.snapshot.clientId)
-                                        }.buttonStyle(.plain).padding(.leading, CGFloat(row.depth) * 14 + 30)
+                                    let members = filteredMembers(row.id)
+                                    ForEach(members) { member in
+                                        HStack(spacing: 10) {
+                                            MemberBranch(last: member.id == members.last?.id)
+                                                .frame(width: 18, height: 36)
+                                                .accessibilityHidden(true)
+                                            Button { selectedMember = member } label: {
+                                                MemberRow(member: member, speaking: store.snapshot.speaking.contains(member.id), selfMember: member.id == store.snapshot.clientId)
+                                            }.buttonStyle(.plain)
+                                        }
+                                        .padding(.leading, CGFloat(row.depth) * 20 + 54)
+                                        .listRowSeparator(.hidden, edges: .top)
                                     }
                                 }
                             }
@@ -100,6 +130,9 @@ struct ChannelsView: View {
                 }.presentationDetents([.medium])
             }
             .sheet(item: $selectedMember) { MemberDetails(member: $0) }
+            .fullScreenCover(item: $selectedStream) { stream in
+                ScreenStreamView(stream: stream, epoch: store.snapshot.connectionEpoch)
+            }
             .sheet(item: $detailsChannel) { ChannelDetailsView(channel: $0) }
             .sheet(isPresented: $showNetwork) { NetworkDetailsView() }
             .sheet(isPresented: $showPrivilege) { PrivilegeKeyView() }
@@ -191,7 +224,20 @@ struct ChannelsView: View {
                 .contextMenu {
                     Button("频道详情", systemImage: "info.circle") { detailsChannel = row.channel }
                 }
-        }.padding(.leading, CGFloat(row.depth) * 14)
+        }.padding(.leading, CGFloat(row.depth) * 20)
+    }
+}
+
+private struct MemberBranch: View {
+    let last: Bool
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 2, y: 0))
+            path.addLine(to: CGPoint(x: 2, y: last ? 18 : 36))
+            path.move(to: CGPoint(x: 2, y: 18))
+            path.addLine(to: CGPoint(x: 18, y: 18))
+        }
+        .stroke(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
     }
 }
 

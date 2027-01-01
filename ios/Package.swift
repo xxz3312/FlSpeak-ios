@@ -31,6 +31,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("AVFAudio"),
                 .linkedFramework("CoreML"),
+                .linkedFramework("WebKit"),
             ]
         ),
     ],

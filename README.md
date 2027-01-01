@@ -63,7 +63,9 @@ See [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases) for relea
 - DeepFilterNet3 real-time AI noise suppression via Core ML, with a CPU and Neural Engine compute policy and CPU fallback; actual hardware scheduling is determined by Core ML.
 - Shared upstream Rust protocol and audio core, with no Flutter / Dart runtime.
 
-The iOS client is still in development. Screen sharing, channel file transfers, channel management, identity import/export and rich TS6 message rendering are not implemented yet. New icon appearance behavior still requires device testing.
+- Experimental receive-only TS6 screen-share viewer using system WebKit WebRTC (no bundled WebRTC runtime). Microphone testing also works while disconnected.
+
+The iOS client is still in development. Publishing screen shares from iOS, channel file transfers, channel management, identity import/export and rich TS6 message rendering are not implemented yet. The viewer requires interoperability and audio-route testing on a real device. New icon appearance behavior still requires device testing.
 
 ### Build
 

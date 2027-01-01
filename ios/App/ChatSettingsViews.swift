@@ -136,10 +136,10 @@ struct SettingsView: View {
                         Task { await store.perform(["op":"noise","enabled":value]) }
                     })).disabled(!store.ready || store.busy)
                     Button {
-                        Task { await store.perform(["op":"mic_test", "enabled":!store.snapshot.testingMic]) }
+                        Task { await store.setMicTest(!store.snapshot.testingMic) }
                     } label: {
                         Label(store.snapshot.testingMic ? "停止麦克风测试" : "开始麦克风测试", systemImage: store.snapshot.testingMic ? "stop.circle" : "mic.badge.plus")
-                    }.disabled(!store.snapshot.connected || !store.permission || store.busy)
+                    }.disabled(!store.ready || store.busy || store.micTestChanging || (store.snapshot.active && !store.snapshot.connected))
                     if store.snapshot.testingMic { Text("本地回环试听，测试期间不会向服务器发送语音。建议使用耳机。").font(.caption).foregroundStyle(.secondary) }
                     VStack(alignment: .leading) {
                         HStack {
@@ -150,7 +150,7 @@ struct SettingsView: View {
                         Slider(value: $gain, in: -20...20, step: 1, onEditingChanged: { editing in
                             if !editing { Task { await store.perform(["op":"gain","db":Int(gain)]) } }
                         })
-                    }.disabled(!store.snapshot.connected)
+                    }.disabled(!store.snapshot.connected && !store.snapshot.testingMic)
                     HStack {
                         Text("输出设备")
                         Spacer()
@@ -190,7 +190,7 @@ struct SettingsView: View {
             }.navigationTitle("设置")
                 .onAppear { gain = Double(store.snapshot.gain) }
                 .onDisappear {
-                    if store.snapshot.testingMic { Task { await store.perform(["op":"mic_test", "enabled":false], exclusive: false) } }
+                    Task { await store.setMicTest(false) }
                 }
                 .onChange(of: store.snapshot.gain) { _, value in gain = Double(value) }
         }

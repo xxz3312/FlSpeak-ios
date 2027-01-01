@@ -16,6 +16,8 @@ final class SessionStore: ObservableObject {
     @Published var permission = false
     @Published var routeName = ""
     @Published var isForeground = true
+    @Published private(set) var micTestChanging = false
+    private var micTestWanted = false
     private var initializing = false
     private var revision = 0
     private var pttTask: Task<Void, Never>?
@@ -137,7 +139,9 @@ final class SessionStore: ObservableObject {
     }
 
     func connect(_ server: ServerProfile, password: String? = nil, channelPassword: String? = nil, skipDefaultChannel: Bool = false) async {
-        guard ready, !busy else { return }
+        guard ready, !busy, !micTestChanging else { return }
+        if snapshot.testingMic { await setMicTest(false) }
+        guard !snapshot.testingMic else { return }
         let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { error = "请输入昵称"; return }
         UserDefaults.standard.set(name, forKey: "nickname")
@@ -159,7 +163,7 @@ final class SessionStore: ObservableObject {
 
     func disconnect() async {
         setPtt(false)
-        if snapshot.testingMic { await perform(["op":"mic_test", "enabled":false], exclusive: false) }
+        await setMicTest(false)
         if await perform(["op": "disconnect"], exclusive: false) {
             deactivateAudio()
             tab = .servers
@@ -219,10 +223,46 @@ final class SessionStore: ObservableObject {
         if !isForeground { setPtt(false) }
         guard ready else { return }
         Task {
-            if phase != .active && snapshot.testingMic { await perform(["op":"mic_test", "enabled":false], exclusive: false) }
+            if phase == .background { await setMicTest(false) }
             await perform(["op":"power", "background":phase != .active], exclusive: false)
             if phase == .active { await refresh() }
         }
+    }
+
+    func setMicTest(_ enabled: Bool) async {
+        micTestWanted = enabled
+        guard ready, !micTestChanging else { return }
+        if !enabled && !snapshot.testingMic { return }
+        micTestChanging = true
+        defer { micTestChanging = false }
+
+        if enabled {
+            permission = AVAudioApplication.shared.recordPermission == .granted
+            if AVAudioApplication.shared.recordPermission == .undetermined {
+                permission = await AVAudioApplication.requestRecordPermission()
+            }
+            guard micTestWanted else { return }
+            guard permission else {
+                error = "请在系统设置中允许 FlSpeak 使用麦克风"
+                return
+            }
+            if !snapshot.active {
+                do { try activateAudio() }
+                catch { self.error = error.localizedDescription; return }
+            }
+            guard await perform(["op":"permission", "enabled":true], exclusive: false) else {
+                if !snapshot.active { deactivateAudio() }
+                return
+            }
+            if micTestWanted, await perform(["op":"mic_test", "enabled":true], exclusive: false) {
+                if micTestWanted { return }
+                // A tab switch or backgrounding may have requested stop during startup.
+                await perform(["op":"mic_test", "enabled":false], exclusive: false)
+            }
+        } else {
+            guard await perform(["op":"mic_test", "enabled":false], exclusive: false) else { return }
+        }
+        if !snapshot.active { deactivateAudio() }
     }
 
     func requestMic() async {
@@ -249,7 +289,10 @@ final class SessionStore: ObservableObject {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         if type == .began {
             setPtt(false)
-            Task { await perform(["op":"permission", "enabled":false], exclusive: false) }
+            Task {
+                await setMicTest(false)
+                await perform(["op":"permission", "enabled":false], exclusive: false)
+            }
         } else if snapshot.active {
             do {
                 try activateAudio()
