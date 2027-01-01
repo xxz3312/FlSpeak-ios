@@ -82,7 +82,20 @@ struct ChannelsView: View {
                 }.presentationDetents([.medium])
             }
             .sheet(item: $selectedMember) { MemberDetails(member: $0) }
+            .onChange(of: expandableChannelIDs) { _, ids in
+                // A channel that becomes empty must not retain a stale collapsed state.
+                collapsed.formIntersection(ids)
+            }
+            .onChange(of: store.snapshot.connectionEpoch) { _, _ in
+                collapsed.removeAll()
+            }
         }
+    }
+
+    // Only channels with members or child channels have anything to disclose.
+    private var expandableChannelIDs: Set<UInt64> {
+        Set(store.snapshot.clients.map(\.channelId))
+            .union(store.snapshot.channels.map(\.parentId).filter { $0 != 0 })
     }
 
     private var visibleRows: [Snapshot.ChannelRow] {
@@ -90,9 +103,10 @@ struct ChannelsView: View {
             return store.snapshot.orderedChannels.filter { $0.channel.name.localizedCaseInsensitiveContains(search) || !filteredMembers($0.id).isEmpty }
         }
         var hiddenDepth: Int?
+        let effectiveCollapsed = collapsed.intersection(expandableChannelIDs)
         return store.snapshot.orderedChannels.filter { row in
             if let depth = hiddenDepth, row.depth > depth { return false }
-            hiddenDepth = collapsed.contains(row.id) ? row.depth : nil
+            hiddenDepth = effectiveCollapsed.contains(row.id) ? row.depth : nil
             return true
         }
     }
@@ -104,14 +118,21 @@ struct ChannelsView: View {
 
     private func channelRow(_ row: Snapshot.ChannelRow) -> some View {
         let selected = row.id == store.snapshot.channelId
+        let expandable = search.isEmpty && expandableChannelIDs.contains(row.id)
         return HStack(spacing: 8) {
-            Button {
-                if collapsed.contains(row.id) { collapsed.remove(row.id) } else { collapsed.insert(row.id) }
-            } label: {
-                Image(systemName: collapsed.contains(row.id) ? "chevron.right" : "chevron.down")
-                    .font(.caption.weight(.semibold)).frame(width: 26, height: 32)
-            }.buttonStyle(.borderless)
-                .accessibilityLabel(collapsed.contains(row.id) ? "展开频道" : "折叠频道")
+            if expandable {
+                Button {
+                    if collapsed.contains(row.id) { collapsed.remove(row.id) } else { collapsed.insert(row.id) }
+                } label: {
+                    Image(systemName: collapsed.contains(row.id) ? "chevron.right" : "chevron.down")
+                        .font(.caption.weight(.semibold)).frame(width: 26, height: 32)
+                }.buttonStyle(.borderless)
+                    .accessibilityLabel(collapsed.contains(row.id) ? "展开频道" : "折叠频道")
+            } else {
+                // Keep channel icons and names aligned without an invisible button.
+                Color.clear.frame(width: 26, height: 32)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
             Button {
                 guard !selected else { return }
                 if row.channel.passwordProtected { channelPassword = ""; passwordChannel = row.channel }
