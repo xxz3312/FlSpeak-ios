@@ -23,9 +23,11 @@ bash ios/build-core.sh --simulator  # 同时构建 Apple Silicon 模拟器
 open ios/FlSpeak.xcodeproj
 ```
 
-使用 Xcode 选择自己的开发者团队及 Bundle ID，配置主应用、广播扩展及相同的 App Group 后签名。GitHub Actions 的 **iOS native** workflow 可构建未签名 IPA，需自行签名后安装。编译产物不提交到仓库。
+使用 Xcode 选择自己的开发者团队及 Bundle ID，配置主应用、广播扩展及相同的 App Group 后签名。GitHub Actions 的 **iOS native** workflow 仅支持手动触发，可构建未签名 IPA，需自行签名后安装。编译产物不提交到仓库。
 
 已构建的 IPA 请从 [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases/latest) 下载。**仅提供未签名 IPA，不提供签名、签名证书或签名服务，必须自行签名后安装。**
+
+默认使用 GitHub Actions 的 Linux 完整版构建：主分支或 `ios/swiftui` 分支的 iOS、Rust 核心及相关工具链变更会自动触发编译；需要只提交而不编译时使用 `[skip ci]`。无需修改业务代码的重编译可更新 [BUILD_REQUEST.md](BUILD_REQUEST.md) 中的请求标记并正常提交。上游每日同步仍使用 Linux 构建验证，成功后才合并到主分支。
 
 Linux/Windows WSL 实验性交叉编译版本请参阅 [LINUX.md](LINUX.md)。其 GitHub Actions 独立于 macOS runner，但必须提供合法授权的 Apple SDK 才能真正编译，不包含模拟器或实机验证。
 
