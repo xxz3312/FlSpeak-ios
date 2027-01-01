@@ -12,14 +12,6 @@ on:
           - macos-latest
           - macos-15
           - macos-26
-  push:
-    branches: [main, ios/swiftui]
-    paths:
-      - 'ios/**'
-      - 'core/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/ios-build.yml'
 permissions:
   contents: read
 concurrency:
