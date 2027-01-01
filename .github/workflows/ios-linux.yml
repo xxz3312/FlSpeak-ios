@@ -1,8 +1,16 @@
 name: iOS Linux (experimental)
 on:
   workflow_dispatch:
+    inputs:
+      native_screen_share:
+        description: Include experimental ReplayKit/WebRTC publishing extension
+        type: boolean
+        default: false
   workflow_call:
     inputs:
+      native_screen_share:
+        type: boolean
+        default: false
       source_ref:
         required: true
         type: string
@@ -109,6 +117,7 @@ jobs:
         run: bash ios/install-sdk-linux.sh
       - name: Cross-compile Rust and SwiftUI / package IPA
         env:
+          FLS_NATIVE_WEBRTC: ${{ inputs.native_screen_share && '1' || '0' }}
           CARGO_BUILD_JOBS: '2'
           CARGO_PROFILE_RELEASE_LTO: thin
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'

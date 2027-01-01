@@ -13,7 +13,14 @@ struct Core {
     runtime: Runtime,
     handle: SessionHandle,
     stream_watch: tokio::sync::Mutex<Option<StreamWatch>>,
+    publisher: tokio::sync::Mutex<Option<PublisherWatch>>,
     transfers: tokio::sync::Mutex<std::collections::HashMap<u64, tokio::sync::broadcast::Receiver<session::SessionEvent>>>,
+}
+struct PublisherWatch {
+    token: String,
+    epoch: u64,
+    channel_id: u64,
+    events: tokio::sync::broadcast::Receiver<session::SessionEvent>,
 }
 struct StreamWatch {
     id: String,
@@ -89,6 +96,11 @@ enum Command {
     ChannelDescription { channel_id: u64 },
     PrivilegeKey { token: String },
     MicTest { enabled: bool },
+    PublishStart { token: String, epoch: u64, channel_id: u64, name: String, bitrate: u32, viewer_limit: u32 },
+    PublishPoll { token: String },
+    PublishRespond { token: String, viewer: i32, accept: bool, sdp: String },
+    PublishIce { token: String, viewer: i32, sdp: String, mid: Option<String>, m_line: Option<i32> },
+    PublishStop { token: String },
     StreamJoin { stream_id: String, source_client_id: i32, epoch: u64, token: String },
     StreamPoll { token: String },
     StreamAnswer { token: String, sdp: String },
@@ -171,7 +183,7 @@ fn initialize(path: String, cache: String) -> Result<Value, String> {
         .block_on(handle.set_mic_permitted(false))
         .map_err(|e| e.to_string())?;
     *CORE.lock().map_err(|_| "Session locked")? =
-        Some(std::sync::Arc::new(Core { runtime, handle, stream_watch: tokio::sync::Mutex::new(None), transfers: tokio::sync::Mutex::new(std::collections::HashMap::new()) }));
+        Some(std::sync::Arc::new(Core { runtime, handle, stream_watch: tokio::sync::Mutex::new(None), publisher: tokio::sync::Mutex::new(None), transfers: tokio::sync::Mutex::new(std::collections::HashMap::new()) }));
     Ok(json!(null))
 }
 
@@ -422,6 +434,69 @@ fn run(command: Command) -> Result<Value, String> {
             }
             Command::FileCancel { id } => {
                 call!(h.cancel_transfer(id));
+            }
+            Command::PublishStart { token, epoch, channel_id, name, bitrate, viewer_limit } => {
+                let mut slot = core.publisher.lock().await;
+                let s = call!(h.hydrate());
+                if s.connection_epoch != epoch || !matches!(s.state, SessionState::Connected { channel_id: cid, screen_share_supported: true, .. } if cid == channel_id) {
+                    return Err("Screen sharing is not available".into());
+                }
+                if let Some(previous) = slot.take() {
+                    if previous.epoch == epoch { let _ = h.stop_screen_share().await; }
+                }
+                let events = h.subscribe_events();
+                call!(h.start_screen_share(name, false, bitrate, viewer_limit));
+                *slot = Some(PublisherWatch { token, epoch, channel_id, events });
+            }
+            Command::PublishPoll { token } => {
+                use session::{SessionEvent, PublisherSignal};
+                use tokio::sync::broadcast::error::TryRecvError;
+                let mut slot = core.publisher.lock().await;
+                let p = slot.as_mut().filter(|p| p.token == token).ok_or("Publisher closed")?;
+                let s = call!(h.hydrate());
+                if s.connection_epoch != p.epoch || !matches!(s.state, SessionState::Connected { channel_id, .. } if channel_id == p.channel_id) {
+                    return Ok(json!([{"type":"stopped"}]));
+                }
+                let mut result = Vec::new();
+                for _ in 0..256 {
+                    match p.events.try_recv() {
+                        Ok(SessionEvent::ScreenSharePublished { stream_id }) => result.push(json!({"type":"published","stream_id":stream_id})),
+                        Ok(SessionEvent::ScreenShareStopped) => result.push(json!({"type":"stopped"})),
+                        Ok(SessionEvent::StreamViewerJoinRequested { viewer_clid, .. }) => result.push(json!({"type":"join","viewer":viewer_clid})),
+                        Ok(SessionEvent::StreamViewerLeft { viewer_clid, .. }) => result.push(json!({"type":"left","viewer":viewer_clid})),
+                        Ok(SessionEvent::PublisherSignalReceived { viewer_clid, signal, .. }) => match signal {
+                            PublisherSignal::Answer { sdp } => result.push(json!({"type":"answer","viewer":viewer_clid,"sdp":sdp})),
+                            PublisherSignal::IceCandidate { sdp, mid, m_line } => result.push(json!({"type":"ice","viewer":viewer_clid,"sdp":sdp,"mid":mid,"m_line":m_line})),
+                        },
+                        Ok(_) => {},
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Lagged(_)) | Err(TryRecvError::Closed) => return Err("Publisher signaling interrupted".into()),
+                    }
+                }
+                return Ok(json!(result));
+            }
+            Command::PublishRespond { token, viewer, accept, sdp } => {
+                let slot = core.publisher.lock().await;
+                let p = slot.as_ref().filter(|p| p.token == token).ok_or("Publisher closed")?;
+                check_epoch!(p.epoch);
+                call!(h.respond_stream_join_request(viewer, accept, sdp));
+            }
+            Command::PublishIce { token, viewer, sdp, mid, m_line } => {
+                let slot = core.publisher.lock().await;
+                let p = slot.as_ref().filter(|p| p.token == token).ok_or("Publisher closed")?;
+                check_epoch!(p.epoch);
+                call!(h.send_publisher_ice_candidate(viewer, sdp, mid, m_line));
+            }
+            Command::PublishStop { token } => {
+                let mut slot = core.publisher.lock().await;
+                if slot.as_ref().is_some_and(|p| p.token == token) {
+                    if let Some(p) = slot.take() {
+                        let s = call!(h.hydrate());
+                        if s.connection_epoch == p.epoch && matches!(s.state, SessionState::Connected { channel_id, .. } if channel_id == p.channel_id) {
+                            let _ = h.stop_screen_share().await;
+                        }
+                    }
+                }
             }
             Command::StreamJoin { stream_id, source_client_id, epoch, token } => {
                 let mut watch = core.stream_watch.lock().await;

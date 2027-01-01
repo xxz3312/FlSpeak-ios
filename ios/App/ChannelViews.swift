@@ -54,6 +54,13 @@ struct ChannelsView: View {
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityHint("查看网络质量")
                         }
+                        #if FLS_NATIVE_WEBRTC
+                        if store.snapshot.screenShareSupported {
+                            Section {
+                                ScreenPublisherControls(publisher: store.publisher, epoch: store.snapshot.connectionEpoch, channel: store.snapshot.channelId)
+                            }
+                        }
+                        #endif
                         if !store.snapshot.streams.isEmpty {
                             Section("屏幕共享") {
                                 ForEach(store.snapshot.streams) { stream in

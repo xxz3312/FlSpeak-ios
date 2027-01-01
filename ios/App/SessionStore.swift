@@ -5,6 +5,9 @@ import ImageIO
 
 @MainActor
 final class SessionStore: ObservableObject {
+    #if FLS_NATIVE_WEBRTC
+    let publisher = ScreenPublisher()
+    #endif
     @Published private(set) var snapshot = Snapshot()
     @Published private(set) var channelIcons: [UInt32: UIImage] = [:]
     @Published private(set) var ready = false
@@ -63,6 +66,9 @@ final class SessionStore: ObservableObject {
                 channelIconLoads.removeAll()
                 channelIconRetryAfter.removeAll()
             }
+            #if FLS_NATIVE_WEBRTC
+            publisher.validate(epoch: next.connectionEpoch, channel: next.channelId, connected: next.connected)
+            #endif
             if snapshot != next {
                 if snapshot.active && !next.active {
                     deactivateAudio()
@@ -162,6 +168,9 @@ final class SessionStore: ObservableObject {
     }
 
     func disconnect() async {
+        #if FLS_NATIVE_WEBRTC
+        publisher.stop()
+        #endif
         setPtt(false)
         await setMicTest(false)
         if await perform(["op": "disconnect"], exclusive: false) {
@@ -171,6 +180,9 @@ final class SessionStore: ObservableObject {
     }
 
     func move(_ channel: VoiceChannel, password: String? = nil) async {
+        #if FLS_NATIVE_WEBRTC
+        if channel.id != snapshot.channelId { publisher.stop() }
+        #endif
         var command: [String: Any] = ["op":"move", "client_id":snapshot.clientId, "channel_id":channel.id]
         if let password { command["password"] = password }
         await perform(command)
@@ -224,7 +236,12 @@ final class SessionStore: ObservableObject {
         guard ready else { return }
         Task {
             if phase == .background { await setMicTest(false) }
-            await perform(["op":"power", "background":phase != .active], exclusive: false)
+            #if FLS_NATIVE_WEBRTC
+            let background = phase != .active && !publisher.active && !publisher.preparing
+            #else
+            let background = phase != .active
+            #endif
+            await perform(["op":"power", "background":background], exclusive: false)
             if phase == .active { await refresh() }
         }
     }

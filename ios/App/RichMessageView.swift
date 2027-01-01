@@ -47,6 +47,21 @@ struct RichMessageView: View {
                         }.fixedSize(horizontal: false, vertical: true)
                     case .spoiler(let value):
                         DisclosureGroup("剧透") { Text(MessageBubble.formatted(value)) }
+                    case .table(let rows):
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
+                                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                                    GridRow {
+                                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                                            Text(MessageBubble.formatted(cell)).font(index == 0 ? .subheadline.weight(.semibold) : .subheadline).fixedSize(horizontal: true, vertical: false)
+                                        }
+                                    }
+                                    if index == 0 { Divider() }
+                                }
+                            }.padding(8)
+                        }.background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                    case .details(let title, let body):
+                        DisclosureGroup(title.isEmpty ? "详细内容" : title) { Text(MessageBubble.formatted(body)) }
                     case .image(let url):
                         ChatImageCard(url: url, message: message)
                     case .text(let value):
@@ -58,12 +73,16 @@ struct RichMessageView: View {
     }
 
     private enum Block {
-        case code(String), heading(Int, String), quote(String), spoiler(String), image(String), text(String)
+        case code(String), heading(Int, String), quote(String), spoiler(String), image(String), text(String), table([[String]]), details(String, String)
     }
     private var blocks: [Block] {
         var output: [Block] = []
         var code: [String]? = nil
-        for line in message.message.components(separatedBy: "\n") {
+        let lines = message.message.components(separatedBy: "\n")
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            index += 1
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") {
                 if let content = code { output.append(.code(content.joined(separator: "\n"))); code = nil }
@@ -71,6 +90,27 @@ struct RichMessageView: View {
                 continue
             }
             if code != nil { code?.append(line); continue }
+            if trimmed.hasPrefix(":::details"), let end = lines[index...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == ":::" }) {
+                output.append(.details(String(trimmed.dropFirst(":::details".count)).trimmingCharacters(in: .whitespaces),
+                    lines[index..<end].joined(separator: "\n")))
+                index = end + 1
+                continue
+            }
+            if let header = Self.tableCells(trimmed), index < lines.count,
+               let separator = Self.tableCells(lines[index]), separator.count == header.count,
+               separator.allSatisfy({ cell in
+                   let value = cell.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+                   return value.count >= 3 && value.allSatisfy({ $0 == "-" })
+               }) {
+                var rows = [header]
+                index += 1
+                while index < lines.count, rows.count < 40,
+                      let cells = Self.tableCells(lines[index]), cells.count == header.count {
+                    rows.append(cells); index += 1
+                }
+                output.append(.table(rows))
+                continue
+            }
             if let url = Self.imageURL(trimmed) { output.append(.image(url)); continue }
             if trimmed.hasPrefix("> ") { output.append(.quote(String(trimmed.dropFirst(2)))); continue }
             let count = trimmed.prefix { $0 == "#" }.count
@@ -87,6 +127,24 @@ struct RichMessageView: View {
         }
         if let code { output.append(.code(code.joined(separator: "\n"))) }
         return output
+    }
+
+    // Bound rendering work and retain escaped pipes inside cells.
+    private static func tableCells(_ line: String) -> [String]? {
+        let value = line.trimmingCharacters(in: .whitespaces)
+        guard value.hasPrefix("|"), value.hasSuffix("|"), value.count > 2 else { return nil }
+        var cells: [String] = [], cell = "", escaped = false
+        for character in value.dropFirst().dropLast() {
+            if escaped {
+                if character != "|" { cell.append("\\") }
+                cell.append(character); escaped = false
+            } else if character == "\\" { escaped = true }
+            else if character == "|" { cells.append(cell.trimmingCharacters(in: .whitespaces)); cell = "" }
+            else { cell.append(character) }
+        }
+        if escaped { cell.append("\\") }
+        cells.append(cell.trimmingCharacters(in: .whitespaces))
+        return (2...8).contains(cells.count) ? cells : nil
     }
 
     private static func imageURL(_ value: String) -> String? {
