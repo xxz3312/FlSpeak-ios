@@ -52,7 +52,7 @@ for filename in ("README.md", "README.zh.md"):
     p.write_text(s)
 PY
 git add Cargo.lock ios/project.yml README.md README.zh.md
-git diff --cached --check
+git diff --cached --check -- . ':(exclude,glob)plugins/flspeak_ffi/lib/src/rust/**/*.freezed.dart'
 git commit -m "Merge upstream FlSpeak $upstream into iOS fork"
 candidate="$(git rev-parse HEAD)"
 branch="sync/upstream-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
