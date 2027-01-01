@@ -208,17 +208,20 @@ struct MemberRow: View {
 
 struct VoiceControls: View {
     @EnvironmentObject private var store: SessionStore
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var pressing = false
+
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             if store.snapshot.pttMode {
-                HStack {
+                HStack(spacing: 8) {
                     Image(systemName: pressing ? "waveform" : "mic.fill")
                     Text(pressing ? "正在发言" : "按住说话").fontWeight(.semibold)
                 }
-                .frame(maxWidth: .infinity).padding(14)
-                .foregroundStyle(pressing ? Color.white : Color.primary)
-                .background(pressing ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .padding(.horizontal, 16)
+                .foregroundStyle(pressing ? Color.white : Color.accentColor)
+                .glassEffect(.regular.tint(pressing ? Color.accentColor : Color.clear).interactive(), in: .capsule)
                 .onLongPressGesture(minimumDuration: 60, maximumDistance: 80, pressing: { value in
                     pressing = value
                     store.setPtt(value)
@@ -228,23 +231,57 @@ struct VoiceControls: View {
                 .accessibilityAction(named: Text("切换发言")) { pressing.toggle(); store.setPtt(pressing) }
                 .onDisappear { pressing = false; store.setPtt(false) }
             }
-            HStack(spacing: 18) {
-                voiceButton(store.snapshot.muted ? "取消静音" : "静音", icon: store.snapshot.muted ? "mic.slash.fill" : "mic.fill", active: store.snapshot.muted, op: "mute")
-                voiceButton(store.snapshot.deafened ? "取消禁听" : "禁听", icon: store.snapshot.deafened ? "speaker.slash.fill" : "headphones", active: store.snapshot.deafened, op: "deafen")
-                Button { store.chatScope = .channel; store.tab = .chat } label: {
-                    Image(systemName: "bubble.left.and.bubble.right").frame(maxWidth: .infinity).frame(height: 44)
-                }.accessibilityLabel("频道聊天")
-                Button(role: .destructive) { Task { await store.disconnect() } } label: {
-                    Image(systemName: "phone.down.fill").frame(maxWidth: .infinity).frame(height: 44)
-                }.accessibilityLabel("断开连接").tint(.red)
-            }.font(.title3.weight(.semibold)).buttonStyle(.borderless)
-        }.padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
+
+            GlassEffectContainer(spacing: 12) {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    voiceButton(
+                        title: store.snapshot.muted ? "已静音" : "麦克风",
+                        action: store.snapshot.muted ? "取消静音" : "静音麦克风",
+                        icon: store.snapshot.muted ? "mic.slash.fill" : "mic.fill",
+                        inactive: store.snapshot.muted,
+                        op: "mute"
+                    )
+                    voiceButton(
+                        title: store.snapshot.deafened ? "已禁听" : "收听",
+                        action: store.snapshot.deafened ? "取消禁听" : "禁听",
+                        icon: store.snapshot.deafened ? "speaker.slash.fill" : "headphones",
+                        inactive: store.snapshot.deafened,
+                        op: "deafen"
+                    )
+                }
+            }
+        }
+        .frame(maxWidth: 360)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
     }
-    private func voiceButton(_ label: String, icon: String, active: Bool, op: String) -> some View {
-        Button { Task { await store.perform(["op":op,"enabled":!active]) } } label: {
-            Image(systemName: icon).frame(maxWidth: .infinity).frame(height: 44)
-                .foregroundStyle(active ? Color.red : Color.primary)
-        }.accessibilityLabel(label).disabled(store.busy)
+
+    private func voiceButton(title: String, action: String, icon: String, inactive: Bool, op: String) -> some View {
+        Button {
+            Task { await store.perform(["op": op, "enabled": !inactive]) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.body.weight(.semibold))
+                    .imageScale(.large)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, 12)
+            .foregroundStyle(inactive ? Color.red : Color.primary)
+            .glassEffect(.regular.tint(inactive ? Color.red.opacity(0.2) : Color.clear).interactive(), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(action)
+        .accessibilityValue(inactive ? "关闭" : "开启")
+        .disabled(store.busy)
     }
 }
 
