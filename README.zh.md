@@ -1,9 +1,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/icon/app_icon_dark_256.png">
-  <source media="(prefers-color-scheme: light)" srcset="website/public/icon.png">
-  <img alt="FlSpeak" src="website/public/icon.png" width="128">
+  <source media="(prefers-color-scheme: dark)" srcset="ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png">
+  <img alt="FlSpeak" src="ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="128">
 </picture>
 
 # FlSpeak
@@ -12,16 +12,16 @@
 
 <!-- prettier-ignore-start -->
 <!-- markdownlint-disable-next-line MD036 -->
-_又一个多平台，开放的 teamspeak 客户端._
+_基于 [FlSpeak](https://github.com/Dr1mH4X/FlSpeak) 的开源 TeamSpeak 客户端，专为 iOS / iPadOS 打造。_
 <!-- prettier-ignore-end -->
 
-  <a href="https://github.com/Dr1mH4X/FlSpeak/releases">
-    <img src="https://img.shields.io/github/v/release/Dr1mH4X/FlSpeak?style=for-the-badge&color=blue&label=Latest%20Release" alt="FlSpeak Latest Release">
+  <a href="https://github.com/xxz3312/FlSpeak-ios/releases">
+    <img src="https://img.shields.io/github/v/release/xxz3312/FlSpeak-ios?style=for-the-badge&color=blue&label=Latest%20Release" alt="FlSpeak Latest Release">
   </a>
 
-  <img src="https://img.shields.io/badge/Platform-Multi--platform-purple?style=for-the-badge" alt="Supported Platforms">
+  <img src="https://img.shields.io/badge/Platform-iOS%20%2F%20iPadOS-purple?style=for-the-badge" alt="Supported Platforms">
 
-  <a href="https://github.com/Dr1mH4X/FlSpeak/blob/main/LICENSE">
+  <a href="https://github.com/xxz3312/FlSpeak-ios/blob/main/LICENSE">
     <img src="https://img.shields.io/badge/AGPL--3.0-red?style=for-the-badge" alt="License">
   </a>
   <img src="https://img.shields.io/badge/TeamSpeak-2580C3?style=for-the-badge&logo=teamspeak&logoColor=white" alt="TeamSpeak Support">
@@ -33,10 +33,12 @@ _又一个多平台，开放的 teamspeak 客户端._
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="website/public/readme-preview-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="website/public/readme-preview-light.png">
-  <img alt="FlSpeak 应用预览" src="website/public/readme-preview-light.png" width="90%">
+  <img alt="上游 FlSpeak 界面预览（非 iOS 实机）" src="website/public/readme-preview-light.png" width="90%">
 </picture>
 
-由 [tsclient-rs](https://github.com/Dr1mH4X/tsclient-rs) 驱动 · 界面基于 [prism_ui](https://github.com/chen08209/prism_ui) · 已接入 [OpenProtocol](https://github.com/Dr1mH4X/tsclient-rs/blob/master/docs/open-protocol.md)
+_上游 FlSpeak 界面预览（非 iOS 实机截图）_
+
+由 [tsclient-rs](https://github.com/Dr1mH4X/tsclient-rs) 驱动 · 原生 [SwiftUI](https://developer.apple.com/xcode/swiftui/) 界面 · 已接入 [OpenProtocol](https://github.com/Dr1mH4X/tsclient-rs/blob/master/docs/open-protocol.md)
 
 </div>
 
@@ -46,11 +48,27 @@ _又一个多平台，开放的 teamspeak 客户端._
 
 | 平台 | 下载 |
 | :--- | :--- |
-| **Windows (x86_64 安装版)** | [下载链接](https://github.com/Dr1mH4X/FlSpeak/releases/download/v0.2.7/flspeak-0.2.7-windows-amd64-setup.exe) |
-| **macOS (Apple Silicon)** | [下载链接](https://github.com/Dr1mH4X/FlSpeak/releases/download/v0.2.7/flspeak-0.2.7-macos-arm64.dmg) |
-| **Android (ARM64-v8a)** | [下载链接](https://github.com/Dr1mH4X/FlSpeak/releases/download/v0.2.7/flspeak-0.2.7-android-arm64-v8a.apk) |
+| **iOS / iPadOS 26.0+ (ARM64)** | [下载 IPA](https://github.com/xxz3312/FlSpeak-ios/releases/latest/download/FlSpeak-iOS-Linux-unsigned.ipa) |
 
-其他平台请前往 [GitHub Releases](https://github.com/Dr1mH4X/FlSpeak/releases/latest)。
+**本项目仅提供未签名 IPA，不提供签名、签名证书或签名服务。请自行签名后安装。**
+
+历史版本与更新说明请前往 [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases)。Windows、macOS、Android 等平台请使用 [上游 FlSpeak](https://github.com/Dr1mH4X/FlSpeak/releases)。
+
+### 功能
+
+- 原生 SwiftUI 界面，支持 iPhone、iPad、深浅色模式及系统着色应用图标。
+- 服务器收藏、连接与自动重连、频道树、密码频道及自定义频道图标。
+- 实时语音、按住发言、静音、禁听、成员音量、频道聊天、服务器聊天及私聊。
+- DeepFilterNet3 实时 AI 降噪，基于 Core ML，使用 CPU 与 Neural Engine 计算策略，并支持 CPU 回退；实际硬件调度由 Core ML 决定。
+- 共享上游 Rust 协议和音频核心，无需 Flutter / Dart 运行时。
+
+当前仍处于开发阶段，屏幕共享、频道文件传输、频道管理、身份导入导出及丰富的 TS6 消息展示尚未实现。图标外观等新增功能仍需实机验证。
+
+### 编译
+
+- **Linux / WSL（实验性）**：Swift 6.4 + xtool + Rust，使用自行合法获取的精简 iOS SDK。[编译说明](ios/LINUX.md)
+- **macOS**：Xcode + Rust + XcodeGen。[iOS 构建与架构说明](ios/README.md)
+- **AI 降噪**：[Core ML 技术说明](ios/COREML.md)
 
 ## 参与贡献
 

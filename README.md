@@ -1,9 +1,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/icon/app_icon_dark_256.png">
-  <source media="(prefers-color-scheme: light)" srcset="website/public/icon.png">
-  <img alt="FlSpeak" src="website/public/icon.png" width="128">
+  <source media="(prefers-color-scheme: dark)" srcset="ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png">
+  <img alt="FlSpeak" src="ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="128">
 </picture>
 
 # FlSpeak
@@ -12,16 +12,16 @@
 
 <!-- prettier-ignore-start -->
 <!-- markdownlint-disable-next-line MD036 -->
-_Yet another teamspeak client, multi-platform and open-source._
+_An open-source TeamSpeak client for iOS / iPadOS, based on [FlSpeak](https://github.com/Dr1mH4X/FlSpeak)._
 <!-- prettier-ignore-end -->
 
-  <a href="https://github.com/Dr1mH4X/FlSpeak/releases">
-    <img src="https://img.shields.io/github/v/release/Dr1mH4X/FlSpeak?style=for-the-badge&color=blue&label=Latest%20Release" alt="FlSpeak Latest Release">
+  <a href="https://github.com/xxz3312/FlSpeak-ios/releases">
+    <img src="https://img.shields.io/github/v/release/xxz3312/FlSpeak-ios?style=for-the-badge&color=blue&label=Latest%20Release" alt="FlSpeak Latest Release">
   </a>
 
-  <img src="https://img.shields.io/badge/Platform-Multi--platform-purple?style=for-the-badge" alt="Supported Platforms">
+  <img src="https://img.shields.io/badge/Platform-iOS%20%2F%20iPadOS-purple?style=for-the-badge" alt="Supported Platforms">
 
-  <a href="https://github.com/Dr1mH4X/FlSpeak/blob/main/LICENSE">
+  <a href="https://github.com/xxz3312/FlSpeak-ios/blob/main/LICENSE">
     <img src="https://img.shields.io/badge/AGPL--3.0-red?style=for-the-badge" alt="License">
   </a>
   <img src="https://img.shields.io/badge/TeamSpeak-2580C3?style=for-the-badge&logo=teamspeak&logoColor=white" alt="TeamSpeak Support">
@@ -33,10 +33,12 @@ _Yet another teamspeak client, multi-platform and open-source._
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="website/public/readme-preview-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="website/public/readme-preview-light.png">
-  <img alt="FlSpeak App Preview" src="website/public/readme-preview-light.png" width="90%">
+  <img alt="Upstream FlSpeak preview (not iOS screenshots)" src="website/public/readme-preview-light.png" width="90%">
 </picture>
 
-Powered by [tsclient-rs](https://github.com/Dr1mH4X/tsclient-rs) · UI by [prism_ui](https://github.com/chen08209/prism_ui) · Supports [OpenProtocol](https://github.com/Dr1mH4X/tsclient-rs/blob/master/docs/open-protocol.md)
+_Upstream FlSpeak preview (not iOS screenshots)_
+
+Powered by [tsclient-rs](https://github.com/Dr1mH4X/tsclient-rs) · Native [SwiftUI](https://developer.apple.com/xcode/swiftui/) UI · Supports [OpenProtocol](https://github.com/Dr1mH4X/tsclient-rs/blob/master/docs/open-protocol.md)
 
 </div>
 
@@ -46,11 +48,27 @@ Powered by [tsclient-rs](https://github.com/Dr1mH4X/tsclient-rs) · UI by [prism
 
 | Platform | Download |
 | :--- | :--- |
-| **Windows (x86_64 Setup)** | [Download](https://github.com/Dr1mH4X/FlSpeak/releases/download/v0.2.7/flspeak-0.2.7-windows-amd64-setup.exe) |
-| **macOS (Apple Silicon)** | [Download](https://github.com/Dr1mH4X/FlSpeak/releases/download/v0.2.7/flspeak-0.2.7-macos-arm64.dmg) |
-| **Android (ARM64-v8a)** | [Download](https://github.com/Dr1mH4X/FlSpeak/releases/download/v0.2.7/flspeak-0.2.7-android-arm64-v8a.apk) |
+| **iOS / iPadOS 26.0+ (ARM64)** | [Download IPA](https://github.com/xxz3312/FlSpeak-ios/releases/latest/download/FlSpeak-iOS-Linux-unsigned.ipa) |
 
-For other platforms, see [GitHub Releases](https://github.com/Dr1mH4X/FlSpeak/releases/latest).
+**Only unsigned IPAs are provided. No signing, signing certificates or signing services are offered. Sign the IPA yourself before installing.**
+
+See [GitHub Releases](https://github.com/xxz3312/FlSpeak-ios/releases) for release notes and versions. For Windows, macOS, Android and other platforms, use [upstream FlSpeak](https://github.com/Dr1mH4X/FlSpeak/releases).
+
+### Features
+
+- Native SwiftUI for iPhone and iPad, light and dark UI, and app-icon appearance variants.
+- Saved servers, connections and automatic reconnection, channel trees, password-protected channels and custom channel icons.
+- Real-time voice, push-to-talk, mute, deafen, local member volume, channel/server chat and private messages.
+- DeepFilterNet3 real-time AI noise suppression via Core ML, with a CPU and Neural Engine compute policy and CPU fallback; actual hardware scheduling is determined by Core ML.
+- Shared upstream Rust protocol and audio core, with no Flutter / Dart runtime.
+
+The iOS client is still in development. Screen sharing, channel file transfers, channel management, identity import/export and rich TS6 message rendering are not implemented yet. New icon appearance behavior still requires device testing.
+
+### Build
+
+- **Linux / WSL (experimental)**: Swift 6.4 + xtool + Rust and your own authorized slim iOS SDK. [Build guide](ios/LINUX.md)
+- **macOS**: Xcode + Rust + XcodeGen. [iOS build and architecture](ios/README.md)
+- **AI noise suppression**: [Core ML implementation](ios/COREML.md)
 
 ## Contributing
 
