@@ -16,8 +16,12 @@ use super::{
 
 /// 可注入测试替身的降噪后端抽象，生产路径为 `Df3Engine`。
 pub(crate) trait DenoiseBackend: Send {
-    fn is_coreml(&self) -> bool { false }
-    fn can_retry_cpu(&self) -> bool { false }
+    fn is_coreml(&self) -> bool {
+        false
+    }
+    fn can_retry_cpu(&self) -> bool {
+        false
+    }
 
     fn warmup_subframes(&self) -> usize {
         0
@@ -141,7 +145,9 @@ impl DenoiserSlot {
             {
                 match super::coreml::CoreMlEngine::new(false) {
                     Ok(engine) => {
-                        crate::log_info!("DF3 Core ML backend loaded (CPU + Neural Engine allowed)");
+                        crate::log_info!(
+                            "DF3 Core ML backend loaded (CPU + Neural Engine allowed)"
+                        );
                         Ok(Box::new(engine) as Box<dyn DenoiseBackend>)
                     }
                     Err(err) => {
@@ -331,7 +337,9 @@ impl DenoiserSlot {
                     error = err.to_string();
                     "failed to reset DF3 state; degrading to passthrough"
                 );
-                if !self.fallback_if_coreml() { self.transition_active_to_passthrough(drop_immediately); }
+                if !self.fallback_if_coreml() {
+                    self.transition_active_to_passthrough(drop_immediately);
+                }
             }
             ResetOutcome::None => {}
         }
@@ -536,7 +544,8 @@ impl DenoiserSlot {
     fn fallback_if_coreml(&mut self) -> bool {
         #[cfg(target_os = "ios")]
         {
-            if !matches!(&self.state, SlotState::Active { backend, .. } if backend.can_retry_cpu()) {
+            if !matches!(&self.state, SlotState::Active { backend, .. } if backend.can_retry_cpu())
+            {
                 return false;
             }
             self.discard_pending_transition_backend();
@@ -553,7 +562,9 @@ impl DenoiserSlot {
             true
         }
         #[cfg(not(target_os = "ios"))]
-        { false }
+        {
+            false
+        }
     }
 
     /// 处理一个 10 ms（480 样本）子帧并返回本子帧 `lsnr` 与推理耗时。
@@ -607,7 +618,9 @@ impl DenoiserSlot {
                     "DF3 warmup subframe failed; degrading to passthrough"
                 );
                 self.transition = None;
-                if !self.fallback_if_coreml() { self.transition_active_to_passthrough(true); }
+                if !self.fallback_if_coreml() {
+                    self.transition_active_to_passthrough(true);
+                }
             }
             self.last_output_sample = subframe[DF3_HOP_SAMPLES - 1];
             return (None, elapsed);
@@ -647,7 +660,9 @@ impl DenoiserSlot {
                 );
                 crossfade_from_edge_short(subframe, self.last_output_sample);
                 self.last_output_sample = subframe[DF3_HOP_SAMPLES - 1];
-                if !self.fallback_if_coreml() { self.transition_active_to_passthrough(true); }
+                if !self.fallback_if_coreml() {
+                    self.transition_active_to_passthrough(true);
+                }
                 (None, elapsed)
             }
         }
@@ -673,7 +688,9 @@ impl DenoiserSlot {
                     if backend.is_coreml() {
                         // The graph computes both stages together: ERB-only would not reduce inference cost.
                         if !self.fallback_if_coreml() {
-                            crate::log_warn!("DF3 Core ML CPU-only exceeded realtime budget; using passthrough");
+                            crate::log_warn!(
+                                "DF3 Core ML CPU-only exceeded realtime budget; using passthrough"
+                            );
                             self.transition_active_to_passthrough(false);
                         }
                         return;
@@ -733,4 +750,3 @@ fn drop_backend_async(backend: Box<dyn DenoiseBackend>) {
         .name("voice-df3-drop".into())
         .spawn(move || drop(backend));
 }
-

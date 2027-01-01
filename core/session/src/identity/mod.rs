@@ -496,9 +496,15 @@ impl IdentityStore {
 
     pub(crate) fn export_ts3(&self, id: &str, path: &Path) -> Result<(), SessionError> {
         self.ensure_unlocked()?;
-        let slot = self.slots.iter().find(|s| s.id == id)
+        let slot = self
+            .slots
+            .iter()
+            .find(|s| s.id == id)
             .ok_or_else(|| SessionError::IdentityNotFound(id.to_string()))?;
-        let identity = slot.key.as_ref().map_err(|_| SessionError::IdentityCorrupted(id.to_string()))?;
+        let identity = slot
+            .key
+            .as_ref()
+            .map_err(|_| SessionError::IdentityCorrupted(id.to_string()))?;
         let bytes = ts3_ini::export_ts3_ini(identity, &slot.nickname)
             .map_err(|_| SessionError::Storage("identity export verification failed".into()))?;
         write_atomic(path, bytes.as_bytes(), AtomicWriteOptions::SENSITIVE)

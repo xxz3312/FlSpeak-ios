@@ -222,21 +222,53 @@ impl Actor {
             SessionCommand::ListChannels { reply } => {
                 reply_logged("list_channels", reply, self.list_channels().await);
             }
-            SessionCommand::ManageChannel { action, channel_id, parent_id, name, description, permanent, epoch, reply } => {
+            SessionCommand::ManageChannel {
+                action,
+                channel_id,
+                parent_id,
+                name,
+                description,
+                permanent,
+                epoch,
+                reply,
+            } => {
                 let result = if self.connection_epoch != epoch {
                     Err(SessionError::NotConnected)
                 } else {
-                    self.manage_channel(&action, channel_id, parent_id, &name, description.as_deref(), permanent).await
+                    self.manage_channel(
+                        &action,
+                        channel_id,
+                        parent_id,
+                        &name,
+                        description.as_deref(),
+                        permanent,
+                    )
+                    .await
                 };
                 reply_logged("manage_channel", reply, result);
             }
-            SessionCommand::SendChannelImage { channel_id, epoch, bytes, reply } => {
-                let result = if self.connection_epoch != epoch || self.self_channel_id != channel_id || self.client.is_none() {
+            SessionCommand::SendChannelImage {
+                channel_id,
+                epoch,
+                bytes,
+                reply,
+            } => {
+                let result = if self.connection_epoch != epoch
+                    || self.self_channel_id != channel_id
+                    || self.client.is_none()
+                {
                     Err(SessionError::NotInChannel)
                 } else {
-                    match self.upload_channel_image(channel_id, bytes, None, None).await {
-                        Ok(uri) if self.connection_epoch == epoch && self.self_channel_id == channel_id =>
-                            self.send_text(2, channel_id, format!("![](<{uri}>)")).await,
+                    match self
+                        .upload_channel_image(channel_id, bytes, None, None)
+                        .await
+                    {
+                        Ok(uri)
+                            if self.connection_epoch == epoch
+                                && self.self_channel_id == channel_id =>
+                        {
+                            self.send_text(2, channel_id, format!("![](<{uri}>)")).await
+                        }
                         Ok(_) => Err(SessionError::NotInChannel),
                         Err(err) => Err(err),
                     }

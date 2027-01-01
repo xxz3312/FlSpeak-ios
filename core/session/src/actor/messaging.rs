@@ -116,25 +116,50 @@ mod ios_channel_management_tests {
     use super::*;
     #[test]
     fn command_escaping_and_delete_safety() {
-        let cmd = channel_management_command("create", 0, 12, "A B|C", Some("line\nnext"), true).unwrap();
-        assert_eq!(cmd, "channelcreate cpid=12 channel_name=A\\sB\\pC channel_flag_permanent=1 channel_description=line\\nnext");
-        assert_eq!(channel_management_command("delete", 12, 0, "", None, false).unwrap(), "channeldelete cid=12 force=0");
+        let cmd =
+            channel_management_command("create", 0, 12, "A B|C", Some("line\nnext"), true).unwrap();
+        assert_eq!(
+            cmd,
+            "channelcreate cpid=12 channel_name=A\\sB\\pC channel_flag_permanent=1 channel_description=line\\nnext"
+        );
+        assert_eq!(
+            channel_management_command("delete", 12, 0, "", None, false).unwrap(),
+            "channeldelete cid=12 force=0"
+        );
         assert!(channel_management_command("delete", 0, 0, "", None, false).is_err());
     }
 }
 
-fn channel_management_command(action: &str, cid: u64, parent: u64, name: &str, description: Option<&str>, permanent: bool) -> Result<String, SessionError> {
+fn channel_management_command(
+    action: &str,
+    cid: u64,
+    parent: u64,
+    name: &str,
+    description: Option<&str>,
+    permanent: bool,
+) -> Result<String, SessionError> {
     if action == "delete" && cid != 0 {
         // Never force deletion of occupied channels or subtrees.
         return Ok(format!("channeldelete cid={cid} force=0"));
     }
-    if name.trim().is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control)
-        || description.is_some_and(|x| x.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))) {
-        return Err(SessionError::Protocol("invalid channel name or description".into()));
+    if name.trim().is_empty()
+        || name.chars().count() > 40
+        || name.chars().any(char::is_control)
+        || description.is_some_and(|x| {
+            x.chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        })
+    {
+        return Err(SessionError::Protocol(
+            "invalid channel name or description".into(),
+        ));
     }
     let name = escape_channel_value(name.trim());
     let mut cmd = match action {
-        "create" => format!("channelcreate cpid={parent} channel_name={name} channel_flag_permanent={}", u8::from(permanent)),
+        "create" => format!(
+            "channelcreate cpid={parent} channel_name={name} channel_flag_permanent={}",
+            u8::from(permanent)
+        ),
         "edit" if cid != 0 => format!("channeledit cid={cid} channel_name={name}"),
         _ => return Err(SessionError::OperationUnsupported),
     };
@@ -143,7 +168,9 @@ fn channel_management_command(action: &str, cid: u64, parent: u64, name: &str, d
         cmd.push_str(&escape_channel_value(value));
     }
     if cmd.len() > crate::MAX_COMMAND_LINE_BYTES {
-        return Err(SessionError::Protocol("channel description is too long".into()));
+        return Err(SessionError::Protocol(
+            "channel description is too long".into(),
+        ));
     }
     Ok(cmd)
 }
@@ -159,7 +186,14 @@ impl Actor {
         permanent: bool,
     ) -> Result<(), SessionError> {
         let client = self.connected()?;
-        let cmd = channel_management_command(action, channel_id, parent_id, name, description, permanent)?;
+        let cmd = channel_management_command(
+            action,
+            channel_id,
+            parent_id,
+            name,
+            description,
+            permanent,
+        )?;
         let options = tsclient_rs::CommandOptions {
             timeout_ms: Some(5_000),
             ..Default::default()

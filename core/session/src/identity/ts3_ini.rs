@@ -421,18 +421,39 @@ fn parse_der_p256_uint(raw: &[u8]) -> Result<[u8; P256_KEY_SIZE], Ts3IniError> {
 }
 
 /// Encode a portable TS3 INI and verify it with the same strict import parser.
-pub(crate) fn export_ts3_ini(identity: &Identity, nickname: &str) -> Result<Zeroizing<String>, Ts3IniError> {
+pub(crate) fn export_ts3_ini(
+    identity: &Identity,
+    nickname: &str,
+) -> Result<Zeroizing<String>, Ts3IniError> {
     let exported = Zeroizing::new(identity.export());
     let (d_b64, _) = exported.rsplit_once(':').ok_or(Ts3IniError::InvalidKey)?;
-    let d = Zeroizing::new(STANDARD.decode(d_b64).map_err(|_| Ts3IniError::InvalidKey)?);
+    let d = Zeroizing::new(
+        STANDARD
+            .decode(d_b64)
+            .map_err(|_| Ts3IniError::InvalidKey)?,
+    );
     let (x, y) = parse_ts_public_key_xy(identity.public_key())?;
-    let der = Zeroizing::new(build_ltc_der_parts(&LTC_ECC_PRIVATE_BIT_STRING, &[P256_KEY_SIZE as u8], &x, &y, &d));
+    let der = Zeroizing::new(build_ltc_der_parts(
+        &LTC_ECC_PRIVATE_BIT_STRING,
+        &[P256_KEY_SIZE as u8],
+        &x,
+        &y,
+        &d,
+    ));
     let mut buf = Zeroizing::new(STANDARD.encode(&*der).into_bytes());
     let payload = Zeroizing::new(obfuscate_and_wrap(&mut buf, identity.offset()));
-    let clean = nickname.replace(['\r', '\n'], " ").replace('\\', "\\\\").replace('"', "\\\"");
-    let result = Zeroizing::new(format!("[Identity]\nid=FlSpeak\nnickname=\"{clean}\"\nidentity=\"{}\"\n", payload.as_str()));
+    let clean = nickname
+        .replace(['\r', '\n'], " ")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let result = Zeroizing::new(format!(
+        "[Identity]\nid=FlSpeak\nnickname=\"{clean}\"\nidentity=\"{}\"\n",
+        payload.as_str()
+    ));
     let verified = parse_ts3_ini_bytes(result.as_bytes())?;
-    if verified.identity.public_key() != identity.public_key() || verified.identity.offset() != identity.offset() {
+    if verified.identity.public_key() != identity.public_key()
+        || verified.identity.offset() != identity.offset()
+    {
         return Err(Ts3IniError::InvalidKey);
     }
     Ok(result)

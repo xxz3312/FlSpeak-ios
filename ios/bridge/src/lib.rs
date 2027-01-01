@@ -14,7 +14,9 @@ struct Core {
     handle: SessionHandle,
     stream_watch: tokio::sync::Mutex<Option<StreamWatch>>,
     publisher: tokio::sync::Mutex<Option<PublisherWatch>>,
-    transfers: tokio::sync::Mutex<std::collections::HashMap<u64, tokio::sync::broadcast::Receiver<session::SessionEvent>>>,
+    transfers: tokio::sync::Mutex<
+        std::collections::HashMap<u64, tokio::sync::broadcast::Receiver<session::SessionEvent>>,
+    >,
 }
 struct PublisherWatch {
     token: String,
@@ -40,7 +42,11 @@ enum Command {
         cache: String,
     },
     Snapshot,
-    ChannelIcon { icon_id: u32, server_id: String, connection_epoch: u64 },
+    ChannelIcon {
+        icon_id: u32,
+        server_id: String,
+        connection_epoch: u64,
+    },
     Add {
         label: String,
         address: String,
@@ -70,43 +76,184 @@ enum Command {
         skip_default_channel: bool,
     },
     Disconnect,
-    IdentityCreate { nickname: String },
-    IdentityRename { id: String, nickname: String },
-    IdentityActivate { id: String },
-    IdentityDelete { id: String },
-    IdentityExport { id: String, path: String },
-    IdentityPreview { path: String },
-    IdentityImport { path: String, nickname: Option<String>, set_active: bool },
-    MemberAccess { epoch: u64 },
-    MemberGroups { uid: String, client_id: i32, epoch: u64 },
-    MemberGroupSet { uid: String, client_id: i32, group_id: u64, channel_id: u64, server_group: bool, enabled: bool, epoch: u64 },
-    MemberKick { uid: String, client_id: i32, channel_id: u64, server: bool, reason: String, epoch: u64 },
-    FileAccess { channel_id: u64, epoch: u64 },
-    FileList { channel_id: u64, epoch: u64, path: String, password: String },
-    FileMkdir { channel_id: u64, epoch: u64, path: String, password: Option<String> },
-    FileRename { channel_id: u64, epoch: u64, old_path: String, new_path: String, directory: bool, password: Option<String> },
-    FileDelete { channel_id: u64, epoch: u64, path: String, directory: bool, password: Option<String> },
-    FileStart { channel_id: u64, epoch: u64, remote_path: String, local_path: String, password: Option<String>, upload: bool },
-    FilePoll { id: u64 },
-    FileCancel { id: u64 },
-    ChannelManage { action: String, channel_id: u64, parent_id: u64, name: String, description: Option<String>, permanent: bool, epoch: u64 },
-    ChatImageSend { channel_id: u64, epoch: u64, path: String },
-    ChatImageFetch { channel_id: u64, epoch: u64, path: String, destination: String },
-    ExternalImageFetch { url: String, destination: String },
-    ChannelDescription { channel_id: u64 },
-    PrivilegeKey { token: String },
-    MicTest { enabled: bool },
+    IdentityCreate {
+        nickname: String,
+    },
+    IdentityRename {
+        id: String,
+        nickname: String,
+    },
+    IdentityActivate {
+        id: String,
+    },
+    IdentityDelete {
+        id: String,
+    },
+    IdentityExport {
+        id: String,
+        path: String,
+    },
+    IdentityPreview {
+        path: String,
+    },
+    IdentityImport {
+        path: String,
+        nickname: Option<String>,
+        set_active: bool,
+    },
+    MemberAccess {
+        epoch: u64,
+    },
+    MemberGroups {
+        uid: String,
+        client_id: i32,
+        epoch: u64,
+    },
+    MemberGroupSet {
+        uid: String,
+        client_id: i32,
+        group_id: u64,
+        channel_id: u64,
+        server_group: bool,
+        enabled: bool,
+        epoch: u64,
+    },
+    MemberKick {
+        uid: String,
+        client_id: i32,
+        channel_id: u64,
+        server: bool,
+        reason: String,
+        epoch: u64,
+    },
+    FileAccess {
+        channel_id: u64,
+        epoch: u64,
+    },
+    FileList {
+        channel_id: u64,
+        epoch: u64,
+        path: String,
+        password: String,
+    },
+    FileMkdir {
+        channel_id: u64,
+        epoch: u64,
+        path: String,
+        password: Option<String>,
+    },
+    FileRename {
+        channel_id: u64,
+        epoch: u64,
+        old_path: String,
+        new_path: String,
+        directory: bool,
+        password: Option<String>,
+    },
+    FileDelete {
+        channel_id: u64,
+        epoch: u64,
+        path: String,
+        directory: bool,
+        password: Option<String>,
+    },
+    FileStart {
+        channel_id: u64,
+        epoch: u64,
+        remote_path: String,
+        local_path: String,
+        password: Option<String>,
+        upload: bool,
+    },
+    FilePoll {
+        id: u64,
+    },
+    FileCancel {
+        id: u64,
+    },
+    ChannelManage {
+        action: String,
+        channel_id: u64,
+        parent_id: u64,
+        name: String,
+        description: Option<String>,
+        permanent: bool,
+        epoch: u64,
+    },
+    ChatImageSend {
+        channel_id: u64,
+        epoch: u64,
+        path: String,
+    },
+    ChatImageFetch {
+        channel_id: u64,
+        epoch: u64,
+        path: String,
+        destination: String,
+    },
+    ExternalImageFetch {
+        url: String,
+        destination: String,
+    },
+    ChannelDescription {
+        channel_id: u64,
+    },
+    PrivilegeKey {
+        token: String,
+    },
+    MicTest {
+        enabled: bool,
+    },
     MicTestStatus,
-    PublishStart { token: String, epoch: u64, channel_id: u64, name: String, bitrate: u32, viewer_limit: u32 },
-    PublishPoll { token: String },
-    PublishRespond { token: String, viewer: i32, accept: bool, sdp: String },
-    PublishIce { token: String, viewer: i32, sdp: String, mid: Option<String>, m_line: Option<i32> },
-    PublishStop { token: String },
-    StreamJoin { stream_id: String, source_client_id: i32, epoch: u64, token: String },
-    StreamPoll { token: String },
-    StreamAnswer { token: String, sdp: String },
-    StreamIce { token: String, sdp: String, mid: Option<String>, m_line: Option<i32> },
-    StreamLeave { token: String },
+    PublishStart {
+        token: String,
+        epoch: u64,
+        channel_id: u64,
+        name: String,
+        bitrate: u32,
+        viewer_limit: u32,
+    },
+    PublishPoll {
+        token: String,
+    },
+    PublishRespond {
+        token: String,
+        viewer: i32,
+        accept: bool,
+        sdp: String,
+    },
+    PublishIce {
+        token: String,
+        viewer: i32,
+        sdp: String,
+        mid: Option<String>,
+        m_line: Option<i32>,
+    },
+    PublishStop {
+        token: String,
+    },
+    StreamJoin {
+        stream_id: String,
+        source_client_id: i32,
+        epoch: u64,
+        token: String,
+    },
+    StreamPoll {
+        token: String,
+    },
+    StreamAnswer {
+        token: String,
+        sdp: String,
+    },
+    StreamIce {
+        token: String,
+        sdp: String,
+        mid: Option<String>,
+        m_line: Option<i32>,
+    },
+    StreamLeave {
+        token: String,
+    },
     Move {
         client_id: i32,
         channel_id: u64,
@@ -183,8 +330,13 @@ fn initialize(path: String, cache: String) -> Result<Value, String> {
     runtime
         .block_on(handle.set_mic_permitted(false))
         .map_err(|e| e.to_string())?;
-    *CORE.lock().map_err(|_| "Session locked")? =
-        Some(std::sync::Arc::new(Core { runtime, handle, stream_watch: tokio::sync::Mutex::new(None), publisher: tokio::sync::Mutex::new(None), transfers: tokio::sync::Mutex::new(std::collections::HashMap::new()) }));
+    *CORE.lock().map_err(|_| "Session locked")? = Some(std::sync::Arc::new(Core {
+        runtime,
+        handle,
+        stream_watch: tokio::sync::Mutex::new(None),
+        publisher: tokio::sync::Mutex::new(None),
+        transfers: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+    }));
     Ok(json!(null))
 }
 
@@ -640,4 +792,3 @@ mod tests {
         assert_eq!(response["ok"], false);
     }
 }
-

@@ -1413,7 +1413,9 @@ impl SessionHandle {
         let reading = *self.levels.borrow();
         if epoch != 0
             && reading.connection_epoch == epoch
-            && self.levels_active.load(std::sync::atomic::Ordering::Acquire)
+            && self
+                .levels_active
+                .load(std::sync::atomic::Ordering::Acquire)
         {
             reading.mic.clamp(0.0, 1.0)
         } else {
@@ -1754,15 +1756,43 @@ impl SessionHandle {
         rx.await.map_err(|_| SessionError::Closed)?
     }
 
-    pub async fn manage_channel(&self, action: String, channel_id: u64, parent_id: u64, name: String, description: Option<String>, permanent: bool, epoch: u64) -> Result<(), SessionError> {
+    pub async fn manage_channel(
+        &self,
+        action: String,
+        channel_id: u64,
+        parent_id: u64,
+        name: String,
+        description: Option<String>,
+        permanent: bool,
+        epoch: u64,
+    ) -> Result<(), SessionError> {
         let (reply, rx) = oneshot::channel();
-        self.send(SessionCommand::ManageChannel { action, channel_id, parent_id, name, description, permanent, epoch, reply })?;
+        self.send(SessionCommand::ManageChannel {
+            action,
+            channel_id,
+            parent_id,
+            name,
+            description,
+            permanent,
+            epoch,
+            reply,
+        })?;
         rx.await.map_err(|_| SessionError::Closed)?
     }
 
-    pub async fn send_channel_image(&self, channel_id: u64, epoch: u64, bytes: Vec<u8>) -> Result<(), SessionError> {
+    pub async fn send_channel_image(
+        &self,
+        channel_id: u64,
+        epoch: u64,
+        bytes: Vec<u8>,
+    ) -> Result<(), SessionError> {
         let (reply, rx) = oneshot::channel();
-        self.send(SessionCommand::SendChannelImage { channel_id, epoch, bytes, reply })?;
+        self.send(SessionCommand::SendChannelImage {
+            channel_id,
+            epoch,
+            bytes,
+            reply,
+        })?;
         rx.await.map_err(|_| SessionError::Closed)?
     }
 
