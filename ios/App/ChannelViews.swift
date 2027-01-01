@@ -9,6 +9,7 @@ struct ChannelsView: View {
     @State private var selectedMember: Member?
     @State private var selectedStream: ScreenStream?
     @State private var detailsChannel: VoiceChannel?
+    @State private var filesChannel: VoiceChannel?
     @State private var showNetwork = false
     @State private var showPrivilege = false
 
@@ -107,6 +108,7 @@ struct ChannelsView: View {
                             Button("使用权限密钥", systemImage: "key") { showPrivilege = true }
                             if let channel = store.snapshot.currentChannel {
                                 Button("频道详情", systemImage: "info.circle") { detailsChannel = channel }
+                                Button("频道文件", systemImage: "folder") { filesChannel = channel }
                             }
                         } label: { Image(systemName: "ellipsis.circle") }
                     }
@@ -134,6 +136,7 @@ struct ChannelsView: View {
                 ScreenStreamView(stream: stream, epoch: store.snapshot.connectionEpoch)
             }
             .sheet(item: $detailsChannel) { ChannelDetailsView(channel: $0) }
+            .sheet(item: $filesChannel) { ChannelFilesView(channel: $0, epoch: store.snapshot.connectionEpoch) }
             .sheet(isPresented: $showNetwork) { NetworkDetailsView() }
             .sheet(isPresented: $showPrivilege) { PrivilegeKeyView() }
             .onChange(of: expandableChannelIDs) { _, ids in
@@ -223,6 +226,7 @@ struct ChannelsView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .contextMenu {
                     Button("频道详情", systemImage: "info.circle") { detailsChannel = row.channel }
+                    Button("频道文件", systemImage: "folder") { filesChannel = row.channel }
                 }
         }.padding(.leading, CGFloat(row.depth) * 20)
     }
@@ -376,6 +380,13 @@ struct MemberDetails: View {
                         Button("发送戳一戳") { Task { if await store.perform(["op":"poke","client_id":member.id,"message":poke]) { dismiss() } } }
                             .disabled(poke.isEmpty || store.busy || !online)
                     }
+                    Section {
+                        if let epoch {
+                            NavigationLink { MemberManagementView(member: member, epoch: epoch) } label: {
+                                Label("成员管理", systemImage: "person.badge.key")
+                            }.disabled(!online)
+                        }
+                    }
                     Section("本地音量") {
                         Toggle("静音此成员", isOn: $muted)
                         Slider(value: $volume, in: -100...100, step: 5) { Text("音量调整") }
@@ -429,7 +440,11 @@ struct ChannelDetailsView: View {
                         Text(failure).foregroundStyle(.secondary)
                         Button("重试") { Task { await reload() } }
                     } else if let description {
-                        Text(description.isEmpty ? "暂无频道描述" : description).textSelection(.enabled)
+                        Text(MessageBubble.formatted(description.isEmpty ? "暂无频道描述" : description))
+                            .environment(\.openURL, OpenURLAction { url in
+                                guard let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) else { return .discarded }
+                                return .systemAction
+                            }).textSelection(.enabled)
                     }
                 }
             }

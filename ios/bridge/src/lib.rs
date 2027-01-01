@@ -13,6 +13,7 @@ struct Core {
     runtime: Runtime,
     handle: SessionHandle,
     stream_watch: tokio::sync::Mutex<Option<StreamWatch>>,
+    transfers: tokio::sync::Mutex<std::collections::HashMap<u64, tokio::sync::broadcast::Receiver<session::SessionEvent>>>,
 }
 struct StreamWatch {
     id: String,
@@ -66,6 +67,20 @@ enum Command {
     IdentityRename { id: String, nickname: String },
     IdentityActivate { id: String },
     IdentityDelete { id: String },
+    IdentityPreview { path: String },
+    IdentityImport { path: String, nickname: Option<String>, set_active: bool },
+    MemberAccess { epoch: u64 },
+    MemberGroups { uid: String, client_id: i32, epoch: u64 },
+    MemberGroupSet { uid: String, client_id: i32, group_id: u64, channel_id: u64, server_group: bool, enabled: bool, epoch: u64 },
+    MemberKick { uid: String, client_id: i32, channel_id: u64, server: bool, reason: String, epoch: u64 },
+    FileAccess { channel_id: u64, epoch: u64 },
+    FileList { channel_id: u64, epoch: u64, path: String, password: String },
+    FileMkdir { channel_id: u64, epoch: u64, path: String, password: Option<String> },
+    FileRename { channel_id: u64, epoch: u64, old_path: String, new_path: String, directory: bool, password: Option<String> },
+    FileDelete { channel_id: u64, epoch: u64, path: String, directory: bool, password: Option<String> },
+    FileStart { channel_id: u64, epoch: u64, remote_path: String, local_path: String, password: Option<String>, upload: bool },
+    FilePoll { id: u64 },
+    FileCancel { id: u64 },
     ChannelDescription { channel_id: u64 },
     PrivilegeKey { token: String },
     MicTest { enabled: bool },
@@ -151,7 +166,7 @@ fn initialize(path: String, cache: String) -> Result<Value, String> {
         .block_on(handle.set_mic_permitted(false))
         .map_err(|e| e.to_string())?;
     *CORE.lock().map_err(|_| "Session locked")? =
-        Some(std::sync::Arc::new(Core { runtime, handle, stream_watch: tokio::sync::Mutex::new(None) }));
+        Some(std::sync::Arc::new(Core { runtime, handle, stream_watch: tokio::sync::Mutex::new(None), transfers: tokio::sync::Mutex::new(std::collections::HashMap::new()) }));
     Ok(json!(null))
 }
 
@@ -168,6 +183,12 @@ fn run(command: Command) -> Result<Value, String> {
     core.runtime.block_on(async {
         let h = &core.handle;
         macro_rules! call { ($e:expr) => { $e.await.map_err(|e| e.to_string())? }; }
+        macro_rules! check_epoch { ($epoch:expr) => {{
+            let snapshot = call!(h.hydrate());
+            if snapshot.connection_epoch != $epoch || !matches!(snapshot.state, SessionState::Connected { .. }) {
+                return Err("Connection has changed".into());
+            }
+        }}; }
         match command {
             Command::Snapshot => {
                 let s = call!(h.hydrate());
@@ -273,6 +294,106 @@ fn run(command: Command) -> Result<Value, String> {
             Command::ChannelDescription { channel_id } => { return Ok(json!(call!(h.channel_description(channel_id)))); }
             Command::PrivilegeKey { token } => { call!(h.use_privilege_key(token)); }
             Command::MicTest { enabled } => { call!(h.set_mic_test(enabled, None)); }
+            Command::IdentityPreview { path } => {
+                let p = call!(h.preview_ts3_identity_import(path));
+                return Ok(json!({"nickname":p.suggested_nickname,"security_level":p.security_level,"duplicate_id":p.duplicate_identity_id}));
+            }
+            Command::IdentityImport { path, nickname, set_active } => {
+                call!(h.import_ts3_identity(path, nickname, set_active));
+            }
+            Command::MemberAccess { epoch } => {
+                check_epoch!(epoch);
+                let a = call!(h.access());
+                return Ok(json!({"manage":a.can_manage_members,"kick_channel":a.can_kick_channel,"kick_server":a.can_kick_server}));
+            }
+            Command::MemberGroups { uid, client_id, epoch } => {
+                check_epoch!(epoch);
+                let groups = call!(h.member_groups(uid,client_id));
+                return Ok(json!(groups.iter().map(|g| json!({"id":g.id,"channel_id":g.channel_id,"name":g.name,
+                    "server_group":g.kind == session::GroupKind::Server,"member":g.member,"can_add":g.can_add,
+                    "can_remove":g.can_remove,"inherited":g.inherited})).collect::<Vec<_>>()));
+            }
+            Command::MemberGroupSet { uid, client_id, group_id, channel_id, server_group, enabled, epoch } => {
+                check_epoch!(epoch);
+                let kind = if server_group { session::GroupKind::Server } else { session::GroupKind::Channel };
+                call!(h.set_member_group(uid,client_id,group_id,channel_id,kind,enabled));
+            }
+            Command::MemberKick { uid, client_id, channel_id, server, reason, epoch } => {
+                check_epoch!(epoch);
+                let target = if server { session::KickTarget::Server } else { session::KickTarget::Channel };
+                call!(h.kick(uid,client_id,channel_id,target,reason,epoch));
+            }
+            Command::FileAccess { channel_id, epoch } => {
+                check_epoch!(epoch);
+                let a = call!(h.channel_file_access(channel_id));
+                return Ok(json!({"browse":a.can_browse,"upload":a.can_upload,"download":a.can_download,
+                    "mkdir":a.supports_create_directory && a.can_create_directory,"rename":a.can_rename,"delete":a.can_delete}));
+            }
+            Command::FileList { channel_id, epoch, path, password } => {
+                check_epoch!(epoch);
+                let files = call!(h.list_files(channel_id, path, password));
+                return Ok(json!(files.iter().map(|f| json!({"name":f.name,"path":f.path,"directory":f.directory,"size":f.size})).collect::<Vec<_>>()));
+            }
+            Command::FileMkdir { channel_id, epoch, path, password } => {
+                check_epoch!(epoch);
+                call!(h.create_directory(channel_id,path,password));
+            }
+            Command::FileRename { channel_id, epoch, old_path, new_path, directory, password } => {
+                check_epoch!(epoch);
+                let x = call!(h.rename_file(channel_id,old_path,new_path,directory,password));
+                if x.failed != 0 || x.cancelled { return Err("Some files could not be renamed".into()); }
+            }
+            Command::FileDelete { channel_id, epoch, path, directory, password } => {
+                check_epoch!(epoch);
+                let x = call!(h.delete_file(channel_id,path,directory,password));
+                if x.failed != 0 || x.cancelled { return Err("Some files could not be deleted".into()); }
+            }
+            Command::FileStart { channel_id, epoch, remote_path, local_path, password, upload } => {
+                check_epoch!(epoch);
+                let events = h.subscribe_events();
+                let id = if upload {
+                    call!(h.upload_file(local_path,remote_path,channel_id,password,false))
+                } else {
+                    call!(h.download_file(remote_path,local_path,channel_id,password))
+                };
+                core.transfers.lock().await.insert(id,events);
+                return Ok(json!(id));
+            }
+            Command::FilePoll { id } => {
+                use session::SessionEvent;
+                use tokio::sync::broadcast::error::TryRecvError;
+                let mut slots = core.transfers.lock().await;
+                let events = slots.get_mut(&id).ok_or("Transfer not found")?;
+                let mut result = json!({"state":"running"});
+                let mut done = false;
+                for _ in 0..256 {
+                    match events.try_recv() {
+                        Ok(SessionEvent::TransferStarted { id: found, total, .. }) if found == id =>
+                            result = json!({"state":"running","transferred":0,"total":total}),
+                        Ok(SessionEvent::TransferProgress { id: found, transferred, total }) if found == id =>
+                            result = json!({"state":"running","transferred":transferred,"total":total}),
+                        Ok(SessionEvent::TransferFinished { id: found, error, cancelled }) if found == id => {
+                            result = json!({"state":if cancelled {"cancelled"} else if error.is_some() {"failed"} else {"finished"},"error":error});
+                            done = true;
+                            break;
+                        },
+                        Ok(_) => {},
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Lagged(_)) | Err(TryRecvError::Closed) => {
+                            result = json!({"state":"failed","error":"Transfer status unavailable"});
+                            done = true;
+                            break;
+                        }
+                    }
+                }
+                if done { slots.remove(&id); }
+                drop(slots);
+                if done && result["error"] == "Transfer status unavailable" { let _ = h.cancel_transfer(id).await; }
+                return Ok(result);
+            }
+            Command::FileCancel { id } => {
+                call!(h.cancel_transfer(id));
+            }
             Command::StreamJoin { stream_id, source_client_id, epoch, token } => {
                 let mut watch = core.stream_watch.lock().await;
                 let snapshot = call!(h.hydrate());

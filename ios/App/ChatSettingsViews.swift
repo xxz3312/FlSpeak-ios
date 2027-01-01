@@ -94,6 +94,12 @@ struct ChatView: View {
 
 struct MessageBubble: View {
     let message: ChatMessage
+    static func formatted(_ value: String) -> AttributedString {
+        // The Rust session already normalizes incoming BBCode to Markdown.
+        // Inline parsing avoids fetching or embedding external images.
+        (try? AttributedString(markdown: value,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value)
+    }
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             if message.fromSelf { Spacer(minLength: 44) }
@@ -102,7 +108,12 @@ struct MessageBubble: View {
                     Text(message.from).font(.caption.weight(.semibold))
                     Text(Date(timeIntervalSince1970: Double(message.at) / 1000), style: .time).font(.caption2)
                 }.foregroundStyle(.secondary)
-                Text(message.message)
+                Text(Self.formatted(message.message))
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) else { return .discarded }
+                        return .systemAction
+                    })
+                    .tint(message.fromSelf ? Color.white : Color.accentColor)
                     .textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .foregroundStyle(message.fromSelf ? Color.white : Color.primary)
@@ -212,6 +223,7 @@ struct IdentitySettingsView: View {
     @State private var editor: IdentityProfile?
     @State private var creating = false
     @State private var removing: IdentityProfile?
+    @State private var importing = false
     var body: some View {
         List {
             if store.snapshot.identitiesLocked {
@@ -243,11 +255,14 @@ struct IdentitySettingsView: View {
             } footer: {
                 Text("长按身份可设为当前身份、重命名或删除。连接服务器时也可指定身份。")
             }
+            Button("导入 TeamSpeak 3 身份", systemImage: "square.and.arrow.down") { importing = true }
+                .disabled(store.snapshot.active || store.snapshot.identitiesLocked || store.busy || !store.ready)
             Button("创建身份", systemImage: "plus") { creating = true }
                 .disabled(store.snapshot.active || store.snapshot.identitiesLocked || store.busy || !store.ready)
         }
         .navigationTitle("身份管理")
         .sheet(isPresented: $creating) { IdentityEditor(identity: nil) }
+        .sheet(isPresented: $importing) { IdentityImportView() }
         .sheet(item: $editor) { IdentityEditor(identity: $0) }
         .confirmationDialog("删除身份？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("删除", role: .destructive) {
