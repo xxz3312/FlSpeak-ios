@@ -110,7 +110,23 @@ struct ChannelsView: View {
             .onChange(of: store.snapshot.connectionEpoch) { _, _ in
                 collapsed.removeAll()
             }
+            .onChange(of: currentChannelPath, initial: true) { _, path in
+                // Expand the joined channel and its ancestors once when the path
+                // changes, without overriding later manual collapses on each poll.
+                collapsed.subtract(path)
+            }
         }
+    }
+
+    private var currentChannelPath: Set<UInt64> {
+        guard store.snapshot.connected, store.snapshot.channelId != 0 else { return [] }
+        var path = Set<UInt64>()
+        var id = store.snapshot.channelId
+        while id != 0, path.insert(id).inserted {
+            guard let channel = store.snapshot.channels.first(where: { $0.id == id }) else { break }
+            id = channel.parentId
+        }
+        return path
     }
 
     // Only channels with members or child channels have anything to disclose.
