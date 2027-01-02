@@ -19,6 +19,7 @@ pub(crate) trait DenoiseBackend: Send {
     fn is_coreml(&self) -> bool {
         false
     }
+    #[cfg(target_os = "ios")]
     fn can_retry_cpu(&self) -> bool {
         false
     }
