@@ -607,8 +607,9 @@ fn run(command: Command) -> Result<Value, String> {
                 if s.connection_epoch != epoch || !matches!(s.state, SessionState::Connected { channel_id: cid, screen_share_supported: true, .. } if cid == channel_id) {
                     return Err("Screen sharing is not available".into());
                 }
-                if let Some(previous) = slot.take() {
-                    if previous.epoch == epoch { let _ = h.stop_screen_share().await; }
+                if let Some(previous) = slot.take()
+                    && previous.epoch == epoch {
+                    let _ = h.stop_screen_share().await;
                 }
                 let events = h.subscribe_events();
                 call!(h.start_screen_share(name, false, bitrate, viewer_limit));
@@ -655,12 +656,11 @@ fn run(command: Command) -> Result<Value, String> {
             }
             Command::PublishStop { token } => {
                 let mut slot = core.publisher.lock().await;
-                if slot.as_ref().is_some_and(|p| p.token == token) {
-                    if let Some(p) = slot.take() {
-                        let s = call!(h.hydrate());
-                        if s.connection_epoch == p.epoch && matches!(s.state, SessionState::Connected { channel_id, .. } if channel_id == p.channel_id) {
-                            let _ = h.stop_screen_share().await;
-                        }
+                if slot.as_ref().is_some_and(|p| p.token == token)
+                    && let Some(p) = slot.take() {
+                    let s = call!(h.hydrate());
+                    if s.connection_epoch == p.epoch && matches!(s.state, SessionState::Connected { channel_id, .. } if channel_id == p.channel_id) {
+                        let _ = h.stop_screen_share().await;
                     }
                 }
             }
@@ -672,10 +672,9 @@ fn run(command: Command) -> Result<Value, String> {
                     || !snapshot.streams.iter().any(|s| s.id == stream_id && s.client_id == source_client_id) {
                     return Err("Screen share is no longer available".into());
                 }
-                if let Some(previous) = watch.take() {
-                    if previous.epoch == epoch {
-                        let _ = h.leave_stream(previous.id).await;
-                    }
+                if let Some(previous) = watch.take()
+                    && previous.epoch == epoch {
+                    let _ = h.leave_stream(previous.id).await;
                 }
                 let events = h.subscribe_events();
                 call!(h.join_stream(stream_id.clone(), source_client_id));
@@ -718,10 +717,9 @@ fn run(command: Command) -> Result<Value, String> {
             }
             Command::StreamLeave { token } => {
                 let mut slot = core.stream_watch.lock().await;
-                if slot.as_ref().is_some_and(|w| w.token == token) {
-                    if let Some(watch) = slot.take() {
-                        let _ = h.leave_stream(watch.id).await;
-                    }
+                if slot.as_ref().is_some_and(|w| w.token == token)
+                    && let Some(watch) = slot.take() {
+                    let _ = h.leave_stream(watch.id).await;
                 }
             }
             Command::Move { client_id, channel_id, password } => { call!(h.move_to_channel(client_id, channel_id, password)); }
