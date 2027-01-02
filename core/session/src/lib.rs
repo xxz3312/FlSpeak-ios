@@ -162,6 +162,18 @@ pub struct ChannelView {
     pub password_protected: Option<bool>,
 }
 
+/// Parameters for a channel-management operation in the current session.
+#[derive(Debug, Clone)]
+pub struct ChannelManagementRequest {
+    pub action: String,
+    pub channel_id: u64,
+    pub parent_id: u64,
+    pub name: String,
+    pub description: Option<String>,
+    pub permanent: bool,
+    pub epoch: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ClientType {
     #[default]
@@ -1758,23 +1770,17 @@ impl SessionHandle {
 
     pub async fn manage_channel(
         &self,
-        action: String,
-        channel_id: u64,
-        parent_id: u64,
-        name: String,
-        description: Option<String>,
-        permanent: bool,
-        epoch: u64,
+        request: ChannelManagementRequest,
     ) -> Result<(), SessionError> {
         let (reply, rx) = oneshot::channel();
         self.send(SessionCommand::ManageChannel {
-            action,
-            channel_id,
-            parent_id,
-            name,
-            description,
-            permanent,
-            epoch,
+            action: request.action,
+            channel_id: request.channel_id,
+            parent_id: request.parent_id,
+            name: request.name,
+            description: request.description,
+            permanent: request.permanent,
+            epoch: request.epoch,
             reply,
         })?;
         rx.await.map_err(|_| SessionError::Closed)?

@@ -478,7 +478,7 @@ fn run(command: Command) -> Result<Value, String> {
                 }));
             }
             Command::ChannelManage { action, channel_id, parent_id, name, description, permanent, epoch } => {
-                call!(h.manage_channel(action,channel_id,parent_id,name,description,permanent,epoch));
+                call!(h.manage_channel(session::ChannelManagementRequest { action, channel_id, parent_id, name, description, permanent, epoch }));
             }
             Command::ChatImageSend { channel_id, epoch, path } => {
                 use std::io::Read;
